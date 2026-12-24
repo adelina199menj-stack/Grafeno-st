@@ -1,0 +1,8 @@
+{
+  "name": "Grafeno ST",
+  "description": "Grafeno ST es una aplicación de streaming de anime.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

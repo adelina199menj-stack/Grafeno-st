@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Background base (Grafeno dark obsidian) -->
+    <path
+        android:fillColor="#FF070C14"
+        android:pathData="M0,0H320V180H0Z" />
+
+    <!-- Subtle diagonal sheen polygon -->
+    <path
+        android:fillColor="#FF0E1B2A"
+        android:pathData="M0,180L190,0H320V180Z" />
+
+    <!-- Top-right ambient cyan glow arc -->
+    <path
+        android:fillColor="#2200E5FF"
+        android:pathData="M245,90m-86,0a86,86 0,1 1,172 0a86,86 0,1 1,-172 0" />
+
+    <!-- Bottom-left ambient teal glow arc -->
+    <path
+        android:fillColor="#1810B981"
+        android:pathData="M60,165m-72,0a72,72 0,1 1,144 0a72,72 0,1 1,-144 0" />
+
+    <!-- Outer translucent rounded border -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,18H296A12,12 0,0 1,308 30V150A12,12 0,0 1,296 162H24A12,12 0,0 1,12 150V30A12,12 0,0 1,24 18Z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#3300E5FF" />
+
+    <!-- Centered hexagon emblem -->
+    <path
+        android:fillColor="#1A00E5FF"
+        android:pathData="M108,52L134,67V97L108,112L82,97V67Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#FF00E5FF" />
+
+    <!-- Play triangle inside hexagon -->
+    <path
+        android:fillColor="#FF00E5FF"
+        android:pathData="M102,70L121,82L102,94Z" />
+
+    <!-- Stylized bar wordmark motif ("GRAFENO ST" minimal geometric accent) -->
+    <path
+        android:fillColor="#FFEBF5FF"
+        android:pathData="M154,68H222V76H154Z" />
+    <path
+        android:fillColor="#FF9BB3C9"
+        android:pathData="M154,84H198V90H154Z" />
+    <path
+        android:fillColor="#FF00E5FF"
+        android:pathData="M204,84H222V90H204Z" />
+    <path
+        android:fillColor="#4400E5FF"
+        android:pathData="M154,97H184V101H154Z" />
+
+</vector>

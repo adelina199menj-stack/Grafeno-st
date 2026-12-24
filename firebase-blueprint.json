@@ -1,0 +1,1358 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and synced playback/appearance preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional Google account display name."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional Google account email (strictly owner-only)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile photo URL."
+        },
+        "themePresetId": {
+          "type": "string",
+          "description": "Selected theme preset ID."
+        },
+        "preferredAudio": {
+          "type": "string",
+          "enum": ["SUB", "DUB"],
+          "description": "Preferred audio track."
+        },
+        "preferredServer": {
+          "type": "string",
+          "description": "Preferred streaming server label."
+        },
+        "seekSeconds": {
+          "type": "integer",
+          "description": "Player quick seek interval in seconds (10, 15, or 30)."
+        },
+        "autoPlayNext": {
+          "type": "boolean",
+          "description": "Whether to auto-play the next episode."
+        },
+        "compactGrid": {
+          "type": "boolean",
+          "description": "Whether home grids use compact 3-column layout."
+        },
+        "dailyGoalMinutes": {
+          "type": "integer",
+          "description": "Daily watch goal in minutes (15..360)."
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "description": "Client update epoch milliseconds for merge ordering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "themePresetId",
+        "preferredAudio",
+        "preferredServer",
+        "seekSeconds",
+        "autoPlayNext",
+        "compactGrid",
+        "dailyGoalMinutes",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedAnimeRecord": {
+      "title": "SavedAnimeRecord",
+      "description": "An anime title saved in the user's personal library with watch status.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "slug": {
+          "type": "string",
+          "description": "Canonical anime slug identifier."
+        },
+        "animeId": {
+          "type": "string",
+          "description": "Source anime numeric/string identifier."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the anime."
+        },
+        "synopsis": {
+          "type": "string",
+          "description": "Anime synopsis."
+        },
+        "categoryId": {
+          "type": "integer",
+          "description": "Numeric category ID."
+        },
+        "categoryName": {
+          "type": "string",
+          "description": "Human-readable category name."
+        },
+        "posterUrl": {
+          "type": "string",
+          "description": "HTTPS poster image URL."
+        },
+        "score": {
+          "type": "number",
+          "description": "Optional rating score."
+        },
+        "episodesCount": {
+          "type": "integer",
+          "description": "Total episode count."
+        },
+        "watchStatus": {
+          "type": "string",
+          "enum": ["WATCHING", "PLAN_TO_WATCH", "COMPLETED"],
+          "description": "User tracking status."
+        },
+        "lastWatchedEpisode": {
+          "type": "integer",
+          "description": "Highest watched episode number."
+        },
+        "addedAtMs": {
+          "type": "integer",
+          "description": "Client epoch ms when added."
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "description": "Client epoch ms when last modified."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "slug",
+        "animeId",
+        "title",
+        "synopsis",
+        "categoryId",
+        "categoryName",
+        "posterUrl",
+        "episodesCount",
+        "watchStatus",
+        "lastWatchedEpisode",
+        "addedAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchHistoryRecord": {
+      "title": "WatchHistoryRecord",
+      "description": "Per-episode playback progress and completion record for a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "entryKey": {
+          "type": "string",
+          "description": "Deterministic key ${slug}_ep_${episodeNumber}."
+        },
+        "slug": {
+          "type": "string",
+          "description": "Canonical anime slug."
+        },
+        "animeTitle": {
+          "type": "string",
+          "description": "Display title of the anime."
+        },
+        "posterUrl": {
+          "type": "string",
+          "description": "HTTPS poster image URL."
+        },
+        "categoryId": {
+          "type": "integer",
+          "description": "Numeric category ID."
+        },
+        "episodeNumber": {
+          "type": "integer",
+          "description": "Episode number."
+        },
+        "positionMs": {
+          "type": "integer",
+          "description": "Last playback position in milliseconds."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Episode duration in milliseconds."
+        },
+        "watchedAtMs": {
+          "type": "integer",
+          "description": "Client epoch ms of last watch event."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the episode is completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "entryKey",
+        "slug",
+        "animeTitle",
+        "posterUrl",
+        "categoryId",
+        "episodeNumber",
+        "positionMs",
+        "durationMs",
+        "watchedAtMs",
+        "completed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlaybackSessionRecord": {
+      "title": "PlaybackSessionRecord",
+      "description": "Watch telemetry segment for activity statistics.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "sessionKey": {
+          "type": "string",
+          "description": "Deterministic session key for idempotent upsert."
+        },
+        "slug": {
+          "type": "string",
+          "description": "Canonical anime slug."
+        },
+        "animeTitle": {
+          "type": "string",
+          "description": "Display title of the anime."
+        },
+        "posterUrl": {
+          "type": "string",
+          "description": "HTTPS poster image URL."
+        },
+        "categoryId": {
+          "type": "integer",
+          "description": "Numeric category ID."
+        },
+        "episodeNumber": {
+          "type": "integer",
+          "description": "Episode number."
+        },
+        "startedAtMs": {
+          "type": "integer",
+          "description": "Session start epoch ms."
+        },
+        "endedAtMs": {
+          "type": "integer",
+          "description": "Session end epoch ms."
+        },
+        "watchedDurationMs": {
+          "type": "integer",
+          "description": "Total watched duration in ms."
+        },
+        "playbackSpeed": {
+          "type": "number",
+          "description": "Playback speed multiplier."
+        },
+        "dayKey": {
+          "type": "integer",
+          "description": "YYYYMMDD integer day key."
+        },
+        "hourOfDay": {
+          "type": "integer",
+          "description": "Hour of day (0..23)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "sessionKey",
+        "slug",
+        "animeTitle",
+        "posterUrl",
+        "categoryId",
+        "episodeNumber",
+        "startedAtMs",
+        "endedAtMs",
+        "watchedDurationMs",
+        "playbackSpeed",
+        "dayKey",
+        "hourOfDay",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicUserProfile": {
+      "title": "PublicUserProfile",
+      "description": "Publicly readable community profile containing zero PII, visual customization (avatar, banner, modular frame, profile animation effect), badges, and public library settings.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner."
+        },
+        "username": {
+          "type": "string",
+          "description": "Public display name (1..40 chars)."
+        },
+        "handle": {
+          "type": "string",
+          "description": "Unique normalized lowercase @handle (3..24 chars)."
+        },
+        "handleLower": {
+          "type": "string",
+          "description": "Canonical lowercase handle for uniqueness & prefix search."
+        },
+        "usernameLower": {
+          "type": "string",
+          "description": "Canonical lowercase display name for search."
+        },
+        "bio": {
+          "type": "string",
+          "description": "Short public bio (0..240 chars)."
+        },
+        "avatarType": {
+          "type": "string",
+          "enum": ["PRESET", "DATA_URI", "HTTPS_URL"],
+          "description": "Source type of the profile avatar."
+        },
+        "avatarValue": {
+          "type": "string",
+          "description": "Preset key, compressed data URI, or HTTPS URL for the avatar."
+        },
+        "bannerType": {
+          "type": "string",
+          "enum": ["PRESET", "DATA_URI", "HTTPS_URL"],
+          "description": "Source type of the profile banner."
+        },
+        "bannerValue": {
+          "type": "string",
+          "description": "Preset key, compressed image/animated/WebM video data URI (<= 380000 chars), or HTTPS URL for the banner."
+        },
+        "showPublicLibrary": {
+          "type": "boolean",
+          "description": "Whether the user exposes their public anime library."
+        },
+        "visibleStatuses": {
+          "type": "array",
+          "description": "List of watch statuses shared publicly (WATCHING, PLAN_TO_WATCH, COMPLETED)."
+        },
+        "badges": {
+          "type": "array",
+          "description": "Up to 4 short profile flair tags."
+        },
+        "activeFrame": {
+          "type": "object",
+          "description": "Modular avatar frame layer configuration map."
+        },
+        "activeEffect": {
+          "type": "object",
+          "description": "Modular profile animation effect configuration map."
+        },
+        "bannerGradient": {
+          "type": "object",
+          "description": "Modular banner gradient overlay configuration."
+        },
+        "equippedAvatarId": {
+          "type": "string",
+          "description": "Equipped store avatar cosmetic ID."
+        },
+        "equippedBannerId": {
+          "type": "string",
+          "description": "Equipped store banner cosmetic ID."
+        },
+        "commentBannerType": {
+          "type": "string",
+          "enum": ["PRESET", "DATA_URI", "HTTPS_URL"],
+          "description": "Source type for independent comment banner media."
+        },
+        "commentBannerValue": {
+          "type": "string",
+          "description": "Independent comment banner preset key, data URI, or HTTPS URL. Empty means no comment banner."
+        },
+        "equippedCommentBannerId": {
+          "type": "string",
+          "description": "Equipped store comment banner cosmetic ID."
+        },
+        "equippedFrameId": {
+          "type": "string",
+          "description": "Equipped store frame cosmetic ID."
+        },
+        "equippedEffectId": {
+          "type": "string",
+          "description": "Equipped store effect cosmetic ID."
+        },
+        "currentStatus": {
+          "type": "string",
+          "description": "Short current user status line (0..80 chars)."
+        },
+        "bannerAlignX": {
+          "type": "number",
+          "description": "Horizontal banner focal point offset (-1.0..1.0)."
+        },
+        "bannerAlignY": {
+          "type": "number",
+          "description": "Vertical banner focal point offset (-1.0..1.0)."
+        },
+        "frameScale": {
+          "type": "number",
+          "description": "Avatar frame visual scale multiplier (0.75..1.45)."
+        },
+        "frameMediaType": {
+          "type": "string",
+          "enum": ["PRESET", "DATA_URI", "HTTPS_URL"],
+          "description": "Source type for custom image avatar frame overlay."
+        },
+        "frameMediaValue": {
+          "type": "string",
+          "description": "Compressed PNG/WebP data URI or HTTPS URL for custom avatar frame overlay."
+        },
+        "placementConfig": {
+          "type": "object",
+          "description": "Independent scale/offset/align/zoom calibration for profile showcase and comments."
+        },
+        "bannerAudio": {
+          "type": "object",
+          "description": "Profile-only banner audio track metadata and data URI/HTTPS source."
+        },
+        "pinnedFavorites": {
+          "type": "array",
+          "description": "Up to 5 pinned favorite anime showcase entries."
+        },
+        "genreStats": {
+          "type": "array",
+          "description": "Up to 6 summarized genre/category taste distribution entries."
+        },
+        "recentActivityTitle": {
+          "type": "string",
+          "description": "Most recent watched title."
+        },
+        "recentActivityDetail": {
+          "type": "string",
+          "description": "Most recent episode/activity detail."
+        },
+        "totalWatchMinutes": {
+          "type": "integer",
+          "description": "Public total watched minutes."
+        },
+        "savedCount": {
+          "type": "integer",
+          "description": "Public count of saved anime titles."
+        },
+        "watchingCount": {
+          "type": "integer",
+          "description": "Public count of watching titles."
+        },
+        "completedCount": {
+          "type": "integer",
+          "description": "Public count of completed titles."
+        },
+        "watchedEpisodesCount": {
+          "type": "integer",
+          "description": "Public count of watched episodes."
+        },
+        "adminIdentity": {
+          "type": "object",
+          "description": "Optional admin-exclusive verified badge and visual identity customization map writable only by Super Admin or delegated canCustomizeIdentity admins."
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "description": "Client update epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "username",
+        "bio",
+        "avatarType",
+        "avatarValue",
+        "bannerType",
+        "bannerValue",
+        "showPublicLibrary",
+        "visibleStatuses",
+        "badges",
+        "activeFrame",
+        "activeEffect",
+        "savedCount",
+        "watchingCount",
+        "completedCount",
+        "watchedEpisodesCount",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicLibraryItem": {
+      "title": "PublicLibraryItem",
+      "description": "Publicly visible mirror of an anime entry in a user's public library.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "slug": {
+          "type": "string",
+          "description": "Canonical anime slug."
+        },
+        "title": {
+          "type": "string",
+          "description": "Anime display title."
+        },
+        "categoryId": {
+          "type": "integer",
+          "description": "Numeric category ID."
+        },
+        "categoryName": {
+          "type": "string",
+          "description": "Category label."
+        },
+        "posterUrl": {
+          "type": "string",
+          "description": "HTTPS poster image URL."
+        },
+        "score": {
+          "type": "number",
+          "description": "Optional rating score."
+        },
+        "episodesCount": {
+          "type": "integer",
+          "description": "Total episode count."
+        },
+        "watchStatus": {
+          "type": "string",
+          "enum": ["WATCHING", "PLAN_TO_WATCH", "COMPLETED"],
+          "description": "Public tracking status."
+        },
+        "lastWatchedEpisode": {
+          "type": "integer",
+          "description": "Highest watched episode."
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "description": "Client update epoch ms."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "slug",
+        "title",
+        "categoryId",
+        "categoryName",
+        "posterUrl",
+        "episodesCount",
+        "watchStatus",
+        "lastWatchedEpisode",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityCosmeticPreset": {
+      "title": "CommunityCosmeticPreset",
+      "description": "Legacy modular frame and profile animation preset record.",
+      "type": "object",
+      "properties": {
+        "cosmeticId": {
+          "type": "string",
+          "description": "Unique preset identifier matching document ID."
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the creator."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Public creator name."
+        },
+        "name": {
+          "type": "string",
+          "description": "Preset title (2..50 chars)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short preset description (0..160 chars)."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["FRAME", "PROFILE_EFFECT", "BUNDLE"],
+          "description": "Scope of the shared preset."
+        },
+        "frameConfig": {
+          "type": "object",
+          "description": "Modular avatar frame layer configuration map."
+        },
+        "effectConfig": {
+          "type": "object",
+          "description": "Modular profile animation effect configuration map."
+        },
+        "usageCount": {
+          "type": "integer",
+          "description": "Number of users who applied or remixed this preset."
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "description": "Client update epoch ms."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "cosmeticId",
+        "authorId",
+        "authorName",
+        "name",
+        "description",
+        "kind",
+        "frameConfig",
+        "effectConfig",
+        "usageCount",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreCosmeticItem": {
+      "title": "StoreCosmeticItem",
+      "description": "Global store cosmetic (Avatar, Banner, Frame, or Effect) curated and published exclusively by the developer admin.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string" },
+        "category": { "type": "string", "enum": ["AVATAR", "BANNER", "COMMENT_BANNER", "FRAME", "BUNDLE", "EFFECT"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "rarity": { "type": "string", "enum": ["ESSENTIAL", "FEATURED", "LIMITED"] },
+        "pricePoints": { "type": "integer" },
+        "mediaType": { "type": "string", "enum": ["PRESET", "DATA_URI", "HTTPS_URL"] },
+        "mediaValue": {
+          "type": "string",
+          "description": "Preset key, compressed image/animated/WebM video data URI (<= 380000 chars), or HTTPS URL."
+        },
+        "frameConfig": { "type": "object" },
+        "effectConfig": { "type": "object" },
+        "placementConfig": { "type": "object" },
+        "bannerAudio": { "type": "object" },
+        "active": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "itemId", "category", "title", "description", "rarity", "pricePoints",
+        "mediaType", "mediaValue", "frameConfig", "effectConfig",
+        "active", "featured", "createdBy", "updatedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "StoreWalletState": {
+      "title": "StoreWalletState",
+      "description": "User's unlocked store cosmetic IDs and cumulative points spent.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ownedItemIds": { "type": "array" },
+        "spentPoints": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ownedItemIds", "spentPoints", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "StoreCatalogConfig": {
+      "title": "StoreCatalogConfig",
+      "description": "Global store catalog configuration tracking deleted starter/default items managed exclusively by the developer admin.",
+      "type": "object",
+      "properties": {
+        "docId": { "type": "string" },
+        "deletedItemIds": { "type": "array" },
+        "updatedBy": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["docId", "deletedItemIds", "updatedBy", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "GlobalEventAnnouncement": {
+      "title": "GlobalEventAnnouncement",
+      "description": "Global announcement/event banner managed by the developer admin.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "badgeLabel": { "type": "string" },
+        "accentColorHex": { "type": "string" },
+        "bonusPointsHint": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "eventId", "title", "message", "badgeLabel", "accentColorHex",
+        "bonusPointsHint", "active", "pinned", "createdBy", "updatedAtMs",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "UserAdminGrant": {
+      "title": "UserAdminGrant",
+      "description": "Admin-issued bonus points and gifted cosmetic item IDs for a specific user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "bonusPoints": { "type": "integer" },
+        "penaltyPoints": { "type": "integer" },
+        "giftedItemIds": { "type": "array" },
+        "lastGiftNote": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "bonusPoints", "giftedItemIds", "lastGiftNote",
+        "updatedBy", "updatedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "UserBanRecord": {
+      "title": "UserBanRecord",
+      "description": "Account moderation ban state with optional expiration managed by Super Admin or moderators.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "banned": { "type": "boolean" },
+        "sanctionLevel": { "type": "string", "enum": ["NONE", "LOW", "MEDIUM", "HIGH"] },
+        "blockAppAccess": { "type": "boolean" },
+        "blockComments": { "type": "boolean" },
+        "hidePublicProfile": { "type": "boolean" },
+        "blockPointEarning": { "type": "boolean" },
+        "blockStoreAccess": { "type": "boolean" },
+        "penaltyPoints": { "type": "integer" },
+        "reason": { "type": "string" },
+        "bannedBy": { "type": "string" },
+        "expiresAtMs": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "username", "banned", "reason",
+        "bannedBy", "updatedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Atomic unique @handle reservation mapping normalized lowercase handle to owner UID.",
+      "type": "object",
+      "properties": {
+        "handle": { "type": "string" },
+        "handleLower": { "type": "string" },
+        "userId": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["handle", "handleLower", "userId", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "PointClaimsState": {
+      "title": "PointClaimsState",
+      "description": "Per-user lifetime claim registry and daily earning cap ledger.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "claimedEpisodeKeys": { "type": "array" },
+        "claimedCompletedSlugs": { "type": "array" },
+        "claimedSavedSlugs": { "type": "array" },
+        "dailyDateKey": { "type": "string" },
+        "dailyEarnedPoints": { "type": "integer" },
+        "lifetimeEarnedPoints": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "claimedEpisodeKeys", "claimedCompletedSlugs", "claimedSavedSlugs",
+        "dailyDateKey", "dailyEarnedPoints", "lifetimeEarnedPoints",
+        "updatedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "PurchaseReceipt": {
+      "title": "PurchaseReceipt",
+      "description": "Immutable transaction receipt created on store cosmetic purchase.",
+      "type": "object",
+      "properties": {
+        "receiptId": { "type": "string" },
+        "userId": { "type": "string" },
+        "itemId": { "type": "string" },
+        "itemTitle": { "type": "string" },
+        "pricePoints": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "receiptId", "userId", "itemId", "itemTitle",
+        "pricePoints", "createdAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "EconomyConfig": {
+      "title": "EconomyConfig",
+      "description": "Configurable global points economy and anti-farming daily cap parameters.",
+      "type": "object",
+      "properties": {
+        "docId": { "type": "string" },
+        "welcomeBonus": { "type": "integer" },
+        "pointsPerEpisode": { "type": "integer" },
+        "pointsPerCompletedTitle": { "type": "integer" },
+        "pointsPerSavedTitle": { "type": "integer" },
+        "dailyEarnedCap": { "type": "integer" },
+        "autoStabilizationEnabled": { "type": "boolean" },
+        "targetBurnRatio": { "type": "number", "minimum": 0.15, "maximum": 0.70 },
+        "minPriceMultiplier": { "type": "number", "minimum": 0.75, "maximum": 1.05 },
+        "maxPriceMultiplier": { "type": "number", "minimum": 1.00, "maximum": 1.75 },
+        "minRewardMultiplier": { "type": "number", "minimum": 0.50, "maximum": 1.00 },
+        "maxRewardMultiplier": { "type": "number", "minimum": 1.00, "maximum": 1.50 },
+        "baseP2pFeeRate": { "type": "number", "minimum": 0.0, "maximum": 0.20 },
+        "baseAuctionFeeRate": { "type": "number", "minimum": 0.0, "maximum": 0.15 },
+        "starterPriceProtection": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "docId", "welcomeBonus", "pointsPerEpisode", "pointsPerCompletedTitle",
+        "pointsPerSavedTitle", "dailyEarnedCap", "updatedBy",
+        "updatedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "AdminRoleRecord": {
+      "title": "AdminRoleRecord",
+      "description": "Delegated admin capabilities granted exclusively by the Super Admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayLabel": { "type": "string" },
+        "roleLevel": { "type": "integer" },
+        "canManageCatalog": { "type": "boolean" },
+        "canManageEvents": { "type": "boolean" },
+        "canManageEconomy": { "type": "boolean" },
+        "canGrantRewards": { "type": "boolean" },
+        "canModerateUsers": { "type": "boolean" },
+        "canManageReports": { "type": "boolean" },
+        "canCustomizeIdentity": { "type": "boolean" },
+        "canViewAuditLogs": { "type": "boolean" },
+        "templateId": { "type": "string" },
+        "templateName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "grantedBy": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "email", "displayLabel", "canManageCatalog", "canManageEvents",
+        "canManageEconomy", "canGrantRewards", "canModerateUsers", "active",
+        "grantedBy", "updatedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "AdminAuditLogEntry": {
+      "title": "AdminAuditLogEntry",
+      "description": "Immutable admin action audit entry.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "logId", "actorUid", "actorEmail", "action", "targetId",
+        "summary", "createdAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "EpisodeComment": {
+      "title": "EpisodeComment",
+      "description": "Public episode comment or single-level reply linked to the author's public profile.",
+      "type": "object",
+      "properties": {
+        "commentId": { "type": "string" },
+        "episodeKey": { "type": "string" },
+        "slug": { "type": "string" },
+        "episodeNumber": { "type": "integer" },
+        "parentCommentId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorNameSnapshot": { "type": "string" },
+        "authorHandleSnapshot": { "type": "string" },
+        "body": { "type": "string" },
+        "spoiler": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "likesCount": { "type": "integer" },
+        "repliesCount": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "commentId", "episodeKey", "slug", "episodeNumber", "parentCommentId",
+        "authorId", "authorNameSnapshot", "authorHandleSnapshot", "body",
+        "spoiler", "edited", "deleted", "likesCount", "repliesCount",
+        "createdAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "CommentLike": {
+      "title": "CommentLike",
+      "description": "Owner-scoped like marker for a comment or reply.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "CommentRateLimit": {
+      "title": "CommentRateLimit",
+      "description": "Per-user cooldown state enforcing a 10-second interval between posted comments.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "lastPostedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "lastPostedAt", "updatedAt"]
+    },
+    "CommentReport": {
+      "title": "CommentReport",
+      "description": "Moderation report filed against an episode comment using deterministic ID {commentId}_{reporterId}.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string" },
+        "commentId": { "type": "string" },
+        "episodeKey": { "type": "string" },
+        "reporterId": { "type": "string" },
+        "reason": { "type": "string", "enum": ["SPAM", "SPOILER", "HARASSMENT", "INJECTION", "OTHER"] },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "DISMISSED"] },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reportId", "commentId", "episodeKey", "reporterId", "reason",
+        "details", "status", "createdAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "Unified moderation and support report covering comments, profiles, episodes, and support tickets.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string" },
+        "reportType": { "type": "string", "enum": ["COMMENT", "PROFILE", "EPISODE", "SUPPORT"] },
+        "targetId": { "type": "string" },
+        "targetLabel": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "episodeKey": { "type": "string" },
+        "serverName": { "type": "string" },
+        "reporterId": { "type": "string" },
+        "reporterHandle": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "priority": { "type": "string", "enum": ["LOW", "NORMAL", "HIGH", "URGENT"] },
+        "status": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "RESOLVED", "DISMISSED"] },
+        "resolutionNote": { "type": "string" },
+        "resolvedBy": { "type": "string" },
+        "resolvedAtMs": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reportId", "reportType", "targetId", "reporterId",
+        "reason", "details", "priority", "status",
+        "createdAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "AdminRoleTemplate": {
+      "title": "AdminRoleTemplate",
+      "description": "Reusable role template defining granular capability toggles for delegated staff.",
+      "type": "object",
+      "properties": {
+        "templateId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "accentColorHex": { "type": "string" },
+        "roleLevel": { "type": "integer" },
+        "canManageCatalog": { "type": "boolean" },
+        "canManageEvents": { "type": "boolean" },
+        "canManageEconomy": { "type": "boolean" },
+        "canGrantRewards": { "type": "boolean" },
+        "canModerateUsers": { "type": "boolean" },
+        "canManageReports": { "type": "boolean" },
+        "canCustomizeIdentity": { "type": "boolean" },
+        "canViewAuditLogs": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "templateId", "name", "description", "accentColorHex",
+        "canManageCatalog", "canManageEvents", "canManageEconomy",
+        "canGrantRewards", "canModerateUsers", "canManageReports",
+        "canCustomizeIdentity", "canViewAuditLogs",
+        "updatedBy", "updatedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "UserWarningRecord": {
+      "title": "UserWarningRecord",
+      "description": "Formal user warning or internal moderator note attached to an account dossier.",
+      "type": "object",
+      "properties": {
+        "warningId": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["WARNING", "INTERNAL_NOTE"] },
+        "severity": { "type": "string", "enum": ["LOW", "NORMAL", "HIGH"] },
+        "message": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "warningId", "targetUserId", "kind", "severity", "message",
+        "createdBy", "active", "createdAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "RedeemCode": {
+      "title": "RedeemCode",
+      "description": "Promotional code granting bonus points and/or cosmetic items.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "label": { "type": "string" },
+        "bonusPoints": { "type": "integer" },
+        "itemIds": { "type": "array", "items": { "type": "string" } },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code", "label", "bonusPoints", "itemIds", "maxUses",
+        "usedCount", "expiresAtMs", "active", "createdBy",
+        "updatedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "CodeRedemption": {
+      "title": "CodeRedemption",
+      "description": "Immutable per-user redemption receipt preventing duplicate redeem code use.",
+      "type": "object",
+      "properties": {
+        "redemptionId": { "type": "string" },
+        "code": { "type": "string" },
+        "userId": { "type": "string" },
+        "userHandle": { "type": "string" },
+        "bonusPoints": { "type": "integer" },
+        "itemIds": { "type": "array", "items": { "type": "string" } },
+        "redeemedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "redemptionId", "code", "userId", "bonusPoints", "itemIds",
+        "redeemedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "AdminSecurityAlert": {
+      "title": "AdminSecurityAlert",
+      "description": "Internal security and anomaly alerts visible to administrators with audit log permission.",
+      "type": "object",
+      "properties": {
+        "alertId": { "type": "string" },
+        "category": { "type": "string" },
+        "severity": { "type": "string", "enum": ["INFO", "WARNING", "CRITICAL"] },
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "targetId": { "type": "string" },
+        "acknowledged": { "type": "boolean" },
+        "acknowledgedBy": { "type": "string" },
+        "acknowledgedAtMs": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "alertId", "category", "severity", "title", "summary",
+        "actorUid", "acknowledged", "createdAtMs", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and synced app preferences."
+    },
+    "/users/{userId}/saved_anime/{docId}": {
+      "schema": { "$ref": "#/entities/SavedAnimeRecord" },
+      "description": "User's saved anime collection entries."
+    },
+    "/users/{userId}/watch_history/{docId}": {
+      "schema": { "$ref": "#/entities/WatchHistoryRecord" },
+      "description": "User's per-episode watch progress and history."
+    },
+    "/users/{userId}/playback_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PlaybackSessionRecord" },
+      "description": "User's playback telemetry sessions for statistics."
+    },
+    "/users/{userId}/store_wallet/{docId}": {
+      "schema": { "$ref": "#/entities/StoreWalletState" },
+      "description": "User's store cosmetic ownership and points expenditure."
+    },
+    "/users/{userId}/point_claims/{docId}": {
+      "schema": { "$ref": "#/entities/PointClaimsState" },
+      "description": "User's lifetime point claim registry and daily cap tracking."
+    },
+    "/users/{userId}/purchase_receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/PurchaseReceipt" },
+      "description": "User's immutable store purchase receipts."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicUserProfile" },
+      "description": "Public community profiles visible to all users and guests; editable by owner or moderators for handle enforcement."
+    },
+    "/public_profiles/{userId}/public_library/{docId}": {
+      "schema": { "$ref": "#/entities/PublicLibraryItem" },
+      "description": "Public anime library entries shared by the profile owner."
+    },
+    "/usernames/{handleLower}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Global unique lowercase @handle ownership registry."
+    },
+    "/community_cosmetics/{cosmeticId}": {
+      "schema": { "$ref": "#/entities/CommunityCosmeticPreset" },
+      "description": "Legacy modular frame and profile animation presets."
+    },
+    "/store_cosmetics/{itemId}": {
+      "schema": { "$ref": "#/entities/StoreCosmeticItem" },
+      "description": "Global store catalog items managed by Super Admin or catalog admins."
+    },
+    "/store_config/{docId}": {
+      "schema": { "$ref": "#/entities/StoreCatalogConfig" },
+      "description": "Global store configuration including deleted starter item IDs."
+    },
+    "/app_config/{docId}": {
+      "schema": { "$ref": "#/entities/EconomyConfig" },
+      "description": "Global economy parameters and anti-farming daily caps."
+    },
+    "/economy_market/{docId}": {
+      "description": "Optional public authenticated macroeconomic snapshot cache. Only 'current' is used; writes are restricted to economy administrators."
+    },
+    "/global_events/{eventId}": {
+      "schema": { "$ref": "#/entities/GlobalEventAnnouncement" },
+      "description": "Global announcements and events published by admins."
+    },
+    "/admin_grants/{userId}": {
+      "schema": { "$ref": "#/entities/UserAdminGrant" },
+      "description": "Bonus points and gifted cosmetics granted by admins."
+    },
+    "/user_bans/{userId}": {
+      "schema": { "$ref": "#/entities/UserBanRecord" },
+      "description": "Account suspension records managed by admins."
+    },
+    "/admin_roles/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRoleRecord" },
+      "description": "Delegated admin capability roles managed exclusively by Super Admin."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLogEntry" },
+      "description": "Immutable admin audit log entries."
+    },
+    "/episode_comments/{commentId}": {
+      "schema": { "$ref": "#/entities/EpisodeComment" },
+      "description": "Public comments and single-level replies scoped by episodeKey."
+    },
+    "/episode_comments/{commentId}/likes/{uid}": {
+      "schema": { "$ref": "#/entities/CommentLike" },
+      "description": "Owner-only readable/writable like marker synchronized with parent likesCount."
+    },
+    "/comment_rate_limits/{userId}": {
+      "schema": { "$ref": "#/entities/CommentRateLimit" },
+      "description": "Owner-scoped 10-second comment posting cooldown document."
+    },
+    "/comment_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/CommentReport" },
+      "description": "Legacy moderation reports readable by moderators and submitter; managed by moderators."
+    },
+    "/moderation_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ModerationReport" },
+      "description": "Unified moderation reports and support tickets inbox."
+    },
+    "/admin_role_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/AdminRoleTemplate" },
+      "description": "Reusable delegated role templates managed by Super Admin."
+    },
+    "/user_warnings/{warningId}": {
+      "schema": { "$ref": "#/entities/UserWarningRecord" },
+      "description": "Formal user warnings and internal staff notes."
+    },
+    "/redeem_codes/{code}": {
+      "schema": { "$ref": "#/entities/RedeemCode" },
+      "description": "Promotional gift codes redeemable atomically once per user."
+    },
+    "/code_redemptions/{redemptionId}": {
+      "schema": { "$ref": "#/entities/CodeRedemption" },
+      "description": "Immutable one-per-user redemption receipts."
+    },
+    "/admin_security_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/AdminSecurityAlert" },
+      "description": "Internal security and anomaly alerts for audit administrators."
+    },
+    "/users/{userId}/economy_ledger/{entryId}": {
+      "description": "Immutable per-user economy movement ledger (inflows, outflows, refunds, admin adjustments)."
+    },
+    "/users/{userId}/economy_wallet_ext/{docId}": {
+      "description": "Extended atomic wallet counters (missions, gifts, auctions, clubs, season, equipped flair)."
+    },
+    "/users/{userId}/mission_claims/{claimId}": {
+      "description": "Idempotent deterministic mission reward claim receipts."
+    },
+    "/users/{userId}/gift_limits/{dayKey}": {
+      "description": "Per-day P2P gift send/receive anti-fraud counters and cooldown state."
+    },
+    "/economy_leaderboards/{userId}": {
+      "description": "Public PII-free economy prestige, rank, balance privacy flag, and Hall of Fame counters."
+    },
+    "/economy_seasons/{seasonId}": {
+      "description": "Seasonal economy cycles managed by administrators."
+    },
+    "/economy_missions/{missionId}": {
+      "description": "Missions and contracts managed by administrators (excludes comment spam triggers)."
+    },
+    "/point_gifts/{giftId}": {
+      "description": "Immutable user-to-user gift and recognition transfer records."
+    },
+    "/community_polls/{pollId}": {
+      "description": "Community votings with per-user vote limits and optional point cost."
+    },
+    "/poll_votes/{voteId}": {
+      "description": "Deterministic per-user poll vote records enforcing vote caps."
+    },
+    "/exclusive_events/{eventId}": {
+      "description": "Exclusive seasonal, collector, prediction, and anniversary events."
+    },
+    "/event_entries/{entryId}": {
+      "description": "Deterministic per-user exclusive event registrations."
+    },
+    "/community_clubs/{clubId}": {
+      "description": "User-created community clubs with customizable badge/accent and expandable capacity."
+    },
+    "/club_memberships/{membershipId}": {
+      "description": "Deterministic per-user club membership records."
+    },
+    "/auctions/{auctionId}": {
+      "description": "Auction listings for limited cosmetics and collectibles."
+    },
+    "/auction_bids/{bidId}": {
+      "description": "Immutable auction bid history with displaced bidder refund metadata."
+    },
+    "/economy_adjustments/{adjustmentId}": {
+      "description": "Immutable manual admin emit/burn adjustment ledger entries."
+    }
+  }
+}
