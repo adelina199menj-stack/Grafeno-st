@@ -51,6 +51,12 @@ data class PendingHandleCollision(
     val suggestions: List<String>,
 )
 
+internal fun requireLocalCleanupSessionMatch(activeUid: String?, requestedUid: String?) {
+    check(activeUid == null || activeUid == requestedUid) {
+        "La sesión activa cambió; no se limpiarán datos locales de otra cuenta."
+    }
+}
+
 class FirestoreSyncCoordinator(
     private val firestoreRepo: FirestoreSyncRepository,
     private val dao: KoriDao,
@@ -142,6 +148,12 @@ class FirestoreSyncCoordinator(
             _syncState.value = CloudSyncState.Syncing
 
             try {
+                if (preferences.isAccountDeletionPending(uid)) {
+                    _syncState.value = CloudSyncState.Error(
+                        "La eliminación de esta cuenta quedó pendiente. Reanúdala desde Ajustes antes de sincronizar.",
+                    )
+                    return
+                }
                 nextProvisionAttempt(uid)
                 if (!canProvisionAgain(uid)) {
                     _syncState.value = CloudSyncState.Error(
@@ -214,7 +226,9 @@ class FirestoreSyncCoordinator(
 
     suspend fun syncNow() {
         val user = auth.currentUser ?: return
+        if (preferences.isAccountDeletionPending(user.uid)) return
         sessionMutex.withLock {
+            if (preferences.isAccountDeletionPending(user.uid)) return@withLock
             nextProvisionAttempt(user.uid, reset = true)
             _syncState.value = CloudSyncState.Syncing
             try {
@@ -291,6 +305,8 @@ class FirestoreSyncCoordinator(
 
     suspend fun wipeLocalAccountData(userIdOrGuest: String?) {
         sessionMutex.withLock {
+            val requestedUid = userIdOrGuest?.takeIf { it.isNotBlank() && it != "guest" }
+            requireLocalCleanupSessionMatch(activeUid, requestedUid)
             stopListenersLocked()
             activeUid = null
             knownRemoteSavedSlugs = emptySet()
@@ -302,7 +318,6 @@ class FirestoreSyncCoordinator(
             dao.clearWatchHistory()
             dao.clearPlaybackSessions()
             dao.clearSearchHistory()
-            dao.clearServerHealth()
             _syncState.value = CloudSyncState.Idle
         }
     }
@@ -373,7 +388,7 @@ class FirestoreSyncCoordinator(
 
     private suspend fun stopListenersLocked() {
         listenerJobs.forEach { job ->
-            runCatching { job.cancelAndJoin() }
+            job.cancelAndJoin()
         }
         listenerJobs = emptyList()
     }
@@ -582,7 +597,21 @@ class FirestoreSyncCoordinator(
                 )
                 return
             }
-            val existingRemote = existingRemoteResult.getOrNull()
+            var existingRemote = existingRemoteResult.getOrNull()
+            if (existingRemote?.publicVisible == false) {
+                val restoreResult = repo.restorePublicVisibilityIfAllowed(uid)
+                if (restoreResult.isSuccess && restoreResult.getOrNull() == true) {
+                    existingRemote = existingRemote.copy(publicVisible = true)
+                } else if (restoreResult.isFailure) {
+                    provisionFailure(
+                        uid = uid,
+                        stage = ProfileProvisionStage.PUBLIC_PROFILE,
+                        operation = "restore_expired_public_visibility",
+                        error = restoreResult.exceptionOrNull()
+                            ?: IllegalStateException("Public profile visibility restoration failed"),
+                    )
+                }
+            }
             val genresMap = preferences.savedGenresMapFlow.first()
             val computedGenreStats = com.example.domain.model.GenreAffinityCalculator.computeAffinity(
                 saved = saved,
@@ -1005,6 +1034,7 @@ class FirestoreSyncCoordinator(
     private fun enqueuePendingFullSyncAsync(uid: String) {
         if (activeUid != null && activeUid != uid) return
         scope.launch {
+            if (preferences.isAccountDeletionPending(uid)) return@launch
             preferences.enqueuePendingCloudSync(uid)
             drainPendingCloudSync(uid)
         }
@@ -1012,7 +1042,9 @@ class FirestoreSyncCoordinator(
 
     private suspend fun drainPendingCloudSync(uid: String) {
         if (auth.currentUser?.uid != uid) return
+        if (preferences.isAccountDeletionPending(uid)) return
         sessionMutex.withLock {
+            if (preferences.isAccountDeletionPending(uid)) return@withLock
             if (uid !in preferences.getPendingCloudSyncUids()) return@withLock
             val user = auth.currentUser ?: return@withLock
             val result = runCatching {
@@ -1038,6 +1070,7 @@ class FirestoreSyncCoordinator(
     }
 
     private suspend fun syncPublicProfileActivityOnly(uid: String) {
+        if (preferences.isAccountDeletionPending(uid)) return
         val repo = communityRepo ?: return
         val profile = repo.getOwnPublicProfileOnce().getOrNull() ?: return
         syncPublicProfileCountsOnly(uid, repo, profile)
@@ -1046,6 +1079,7 @@ class FirestoreSyncCoordinator(
     fun pushSavedAnimeAsync(entity: SavedAnimeEntity) {
         val user = auth.currentUser ?: return
         scope.launch {
+            if (preferences.isAccountDeletionPending(user.uid)) return@launch
             val privateResult = firestoreRepo.upsertSavedAnime(entity)
             if (privateResult.isFailure) enqueuePendingFullSyncAsync(user.uid)
             communityRepo?.let { repo ->
@@ -1066,6 +1100,7 @@ class FirestoreSyncCoordinator(
     fun deleteSavedAnimeAsync(slug: String) {
         val user = auth.currentUser ?: return
         scope.launch {
+            if (preferences.isAccountDeletionPending(user.uid)) return@launch
             val privateResult = firestoreRepo.deleteSavedAnime(slug)
             if (privateResult.isFailure) enqueuePendingFullSyncAsync(user.uid)
             communityRepo?.let { repo ->
@@ -1081,6 +1116,7 @@ class FirestoreSyncCoordinator(
     fun clearSavedAnimeAsync() {
         val user = auth.currentUser ?: return
         scope.launch {
+            if (preferences.isAccountDeletionPending(user.uid)) return@launch
             val privateResult = firestoreRepo.clearSavedAnime()
             if (privateResult.isFailure) enqueuePendingFullSyncAsync(user.uid)
             communityRepo?.let { repo ->
@@ -1151,13 +1187,13 @@ class FirestoreSyncCoordinator(
     }
 
     fun pushWatchHistoryAsync(entity: WatchHistoryEntity) {
-        if (auth.currentUser == null) return
+        val uid = auth.currentUser?.uid ?: return
         scope.launch {
+            if (preferences.isAccountDeletionPending(uid)) return@launch
             val result = firestoreRepo.upsertWatchHistory(entity)
-            val uid = auth.currentUser?.uid
             if (result.isFailure) {
-                if (uid != null) enqueuePendingFullSyncAsync(uid)
-            } else if (uid != null) {
+                enqueuePendingFullSyncAsync(uid)
+            } else {
                 syncPublicProfileActivityOnly(uid)
             }
         }
@@ -1166,6 +1202,7 @@ class FirestoreSyncCoordinator(
     fun deleteWatchHistoryAsync(entryKey: String) {
         val uid = auth.currentUser?.uid ?: return
         scope.launch {
+            if (preferences.isAccountDeletionPending(uid)) return@launch
             val result = firestoreRepo.deleteWatchHistory(entryKey)
             if (result.isFailure) enqueuePendingFullSyncAsync(uid)
             else syncPublicProfileActivityOnly(uid)
@@ -1175,6 +1212,7 @@ class FirestoreSyncCoordinator(
     fun clearWatchHistoryAsync() {
         val uid = auth.currentUser?.uid ?: return
         scope.launch {
+            if (preferences.isAccountDeletionPending(uid)) return@launch
             val result = firestoreRepo.clearWatchHistoryAndSessions()
             if (result.isFailure) enqueuePendingFullSyncAsync(uid)
             else syncPublicProfileActivityOnly(uid)
@@ -1182,13 +1220,14 @@ class FirestoreSyncCoordinator(
     }
 
     fun pushPlaybackSessionAsync(entity: PlaybackSessionEntity) {
-        if (auth.currentUser == null || entity.watchedDurationMs <= 0L) return
+        val uid = auth.currentUser?.uid ?: return
+        if (entity.watchedDurationMs <= 0L) return
         scope.launch {
+            if (preferences.isAccountDeletionPending(uid)) return@launch
             val result = firestoreRepo.upsertPlaybackSession(entity)
-            val uid = auth.currentUser?.uid
             if (result.isFailure) {
-                if (uid != null) enqueuePendingFullSyncAsync(uid)
-            } else if (uid != null) {
+                enqueuePendingFullSyncAsync(uid)
+            } else {
                 syncPublicProfileActivityOnly(uid)
             }
         }
@@ -1198,6 +1237,7 @@ class FirestoreSyncCoordinator(
         val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return
         val repo = communityRepo ?: return
         scope.launch {
+            if (preferences.isAccountDeletionPending(uid)) return@launch
             val result = repo.savePointClaims(uid, claims)
             if (result.isFailure) enqueuePendingFullSyncAsync(uid)
         }
@@ -1206,6 +1246,7 @@ class FirestoreSyncCoordinator(
     fun pushSettingsAsync() {
         val user = auth.currentUser ?: return
         scope.launch {
+            if (preferences.isAccountDeletionPending(user.uid)) return@launch
             val settings = preferences.settingsFlow.first()
             val updatedAt = preferences.getSettingsUpdatedAtMs().coerceAtLeast(System.currentTimeMillis())
             val result = firestoreRepo.upsertUserProfile(user, settings, updatedAt)

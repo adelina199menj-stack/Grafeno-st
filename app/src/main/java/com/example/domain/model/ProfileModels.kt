@@ -412,6 +412,7 @@ data class PublicUserProfile(
     val bannerAlignY: Float = 0f,
     val frameScale: Float = 1.0f,
     val showPublicLibrary: Boolean = true,
+    val publicVisible: Boolean = true,
     val visibleStatuses: List<WatchStatus> = WatchStatus.entries,
     val badges: List<String> = listOf("Coleccionista"),
     val activeFrame: ModularFrameConfig = ModularFrameConfig(),

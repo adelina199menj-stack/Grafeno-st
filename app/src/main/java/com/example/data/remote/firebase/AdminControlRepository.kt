@@ -1034,6 +1034,14 @@ class AdminControlRepository(
             verifyHierarchy(access, uid, "sancionar o levantar restricciones a")
 
             val effectivePenalty = if (banned) penaltyPointsDelta.coerceIn(0, 10_000_000) else 0
+            val legacyFullBan = banned &&
+                sanctionLevel == SanctionLevel.NONE &&
+                !blockAppAccess &&
+                !blockComments &&
+                !hidePublicProfile &&
+                !blockPointEarning &&
+                !blockStoreAccess
+            val effectiveHidePublicProfile = banned && (hidePublicProfile || legacyFullBan)
             val cleanReason = if (banned) {
                 reason.trim().ifBlank { "Sanción ${sanctionLevel.label} aplicada por moderación." }.take(240)
             } else {
@@ -1048,7 +1056,7 @@ class AdminControlRepository(
                 sanctionLevel = if (banned) sanctionLevel.name else SanctionLevel.NONE.name,
                 blockAppAccess = banned && blockAppAccess,
                 blockComments = banned && blockComments,
-                hidePublicProfile = banned && hidePublicProfile,
+                hidePublicProfile = effectiveHidePublicProfile,
                 blockPointEarning = banned && blockPointEarning,
                 blockStoreAccess = banned && blockStoreAccess,
                 penaltyPoints = effectivePenalty.toLong(),
@@ -1059,6 +1067,8 @@ class AdminControlRepository(
             )
             db.runTransaction { tx ->
                 val bSnap = tx.get(docRef)
+                val publicRef = db.collection("public_profiles").document(uid)
+                val publicSnap = tx.get(publicRef)
                 val gSnap = if (banned && effectivePenalty > 0) tx.get(grantRef) else null
 
                 val previousAppliedPenalty = if (bSnap.exists() && bSnap.getBoolean("banned") == true) {
@@ -1072,6 +1082,20 @@ class AdminControlRepository(
                     tx.update(docRef, doc.toUpdateMap(adminEmail))
                 } else {
                     tx.set(docRef, doc.toCreateMap(uid, adminEmail))
+                }
+
+                if (publicSnap.exists()) {
+                    val shouldBeVisible = !effectiveHidePublicProfile
+                    if (publicSnap.getBoolean("publicVisible") != shouldBeVisible) {
+                        tx.update(
+                            publicRef,
+                            mapOf(
+                                "publicVisible" to shouldBeVisible,
+                                "updatedAtMs" to now,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            ),
+                        )
+                    }
                 }
 
                 if (banned && penaltyDelta > 0L && gSnap != null) {
@@ -1104,7 +1128,7 @@ class AdminControlRepository(
                 }
             }.await()
 
-            if (banned && hidePublicProfile && purgePublicProfile) {
+            if (effectiveHidePublicProfile && purgePublicProfile) {
                 val publicRef = db.collection("public_profiles").document(uid)
                 val publicSnap = publicRef.get().await()
                 if (publicSnap.exists()) {
@@ -1121,15 +1145,8 @@ class AdminControlRepository(
                     publicRef.delete().await()
                     if (oldHandle.isNotBlank()) {
                         val handleRef = db.collection("usernames").document(oldHandle)
-                        val handleSnap = try {
-                            handleRef.get().await()
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Failed to read handle $oldHandle: ${e.message}")
-                            null
-                        }
-                        if (handleSnap?.exists() == true && handleSnap.getString("userId") == uid) {
+                        val handleSnap = handleRef.get().await()
+                        if (handleSnap.exists() && handleSnap.getString("userId") == uid) {
                             handleRef.delete().await()
                         }
                     }

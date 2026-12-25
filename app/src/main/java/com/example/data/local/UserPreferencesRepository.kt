@@ -44,6 +44,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_SYNCED_UID = stringPreferencesKey("last_synced_uid")
         val LAST_ACTIVE_SCOPE = stringPreferencesKey("last_active_scope")
         val PENDING_CLOUD_SYNC_UIDS = stringPreferencesKey("pending_cloud_sync_uids")
+        val PENDING_ACCOUNT_DELETION_UIDS = stringPreferencesKey("pending_account_deletion_uids")
         val SETTINGS_UPDATED_AT_MS = longPreferencesKey("settings_updated_at_ms")
         val AUTH_SKIPPED = booleanPreferencesKey("auth_skipped")
         val SUPPRESS_AUTO_SIGN_IN = booleanPreferencesKey("suppress_auto_sign_in")
@@ -377,24 +378,29 @@ class UserPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.presetsKey(scope))
             prefs.remove(Keys.walletKey(scope))
             prefs.remove(Keys.pointClaimsKey(scope))
-            prefs.remove(Keys.profileKey("guest"))
-            prefs.remove(Keys.presetsKey("guest"))
-            prefs.remove(Keys.walletKey("guest"))
-            prefs.remove(Keys.pointClaimsKey("guest"))
             prefs.remove(Keys.LEGACY_LOCAL_PROFILE_JSON)
             prefs.remove(Keys.LEGACY_LOCAL_PRESETS_JSON)
             prefs.remove(Keys.LEGACY_LOCAL_WALLET_JSON)
         }
         context.settingsDataStore.edit { prefs ->
-            prefs.remove(Keys.SAVED_GENRES_MAP_JSON)
-            prefs.remove(Keys.LAST_SYNCED_UID)
-            prefs.remove(Keys.LAST_ACTIVE_SCOPE)
-            prefs.remove(Keys.SETTINGS_UPDATED_AT_MS)
-            prefs.remove(Keys.AUTH_SKIPPED)
-            prefs.remove(Keys.SUPPRESS_AUTO_SIGN_IN)
-            prefs.remove(Keys.PROFILE_BANNER_AUDIO_MUTED)
             prefs.remove(Keys.giftBannerAckKey(scope))
-            prefs.remove(Keys.giftBannerAckKey("guest"))
+            prefs.remove(Keys.seenNotificationIdsKey(scope))
+            val uid = userIdOrGuest?.trim().orEmpty()
+            if (uid.isNotBlank() && uid != "guest") {
+                if (prefs[Keys.LAST_SYNCED_UID] == uid) prefs.remove(Keys.LAST_SYNCED_UID)
+                if (prefs[Keys.LAST_ACTIVE_SCOPE] == scope) prefs.remove(Keys.LAST_ACTIVE_SCOPE)
+                val pendingUids = prefs[Keys.PENDING_CLOUD_SYNC_UIDS]
+                    ?.split(',')
+                    ?.filter { it.isNotBlank() && it != uid }
+                    .orEmpty()
+                if (pendingUids.isEmpty()) {
+                    prefs.remove(Keys.PENDING_CLOUD_SYNC_UIDS)
+                } else {
+                    prefs[Keys.PENDING_CLOUD_SYNC_UIDS] = pendingUids.distinct().joinToString(",")
+                }
+            }
+            prefs[Keys.AUTH_SKIPPED] = false
+            prefs[Keys.SUPPRESS_AUTO_SIGN_IN] = false
         }
     }
 
@@ -1081,6 +1087,43 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun clearPendingCloudSync(uid: String?) {
         if (uid.isNullOrBlank()) return
         removePendingCloudSync(uid)
+    }
+
+    suspend fun markAccountDeletionPending(uid: String) {
+        require(uid.isNotBlank())
+        context.settingsDataStore.edit { prefs ->
+            val pending = prefs[Keys.PENDING_ACCOUNT_DELETION_UIDS]
+                ?.split(',')
+                ?.filter { it.isNotBlank() }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            pending += uid
+            prefs[Keys.PENDING_ACCOUNT_DELETION_UIDS] = pending.joinToString(",")
+        }
+    }
+
+    suspend fun isAccountDeletionPending(uid: String): Boolean {
+        if (uid.isBlank()) return false
+        return context.settingsDataStore.data.first()[Keys.PENDING_ACCOUNT_DELETION_UIDS]
+            ?.split(',')
+            ?.any { it == uid }
+            ?: false
+    }
+
+    suspend fun clearAccountDeletionPending(uid: String) {
+        if (uid.isBlank()) return
+        context.settingsDataStore.edit { prefs ->
+            val remaining = prefs[Keys.PENDING_ACCOUNT_DELETION_UIDS]
+                ?.split(',')
+                ?.filter { it.isNotBlank() && it != uid }
+                ?.distinct()
+                .orEmpty()
+            if (remaining.isEmpty()) {
+                prefs.remove(Keys.PENDING_ACCOUNT_DELETION_UIDS)
+            } else {
+                prefs[Keys.PENDING_ACCOUNT_DELETION_UIDS] = remaining.joinToString(",")
+            }
+        }
     }
 
     suspend fun getSettingsUpdatedAtMs(): Long =

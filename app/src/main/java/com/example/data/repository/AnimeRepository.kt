@@ -714,6 +714,7 @@ class AnimeRepository(
     suspend fun deleteCloudAccountData(userId: String): Result<Unit> {
         val sync = cloudSync
             ?: return Result.failure(IllegalStateException("Servicio de nube no disponible."))
+        accountEpoch.incrementAndGet()
         return sync.deleteAccountData(userId)
     }
 
@@ -726,7 +727,6 @@ class AnimeRepository(
             dao.clearWatchHistory()
             dao.clearPlaybackSessions()
             dao.clearSearchHistory()
-            dao.clearServerHealth()
         }
         clearAllCache()
     }
@@ -938,14 +938,15 @@ class AnimeRepository(
         videoPreloadManager.clearCache()
         com.example.ui.components.clearCosmeticCaches()
         listOf("banner_audio", "banner_video", "banner_video_transcode").forEach { dirName ->
-            runCatching {
-                java.io.File(context.cacheDir, dirName).takeIf { it.exists() }?.deleteRecursively()
+            val cacheDir = java.io.File(context.cacheDir, dirName)
+            if (cacheDir.exists()) {
+                check(cacheDir.deleteRecursively()) {
+                    "No se pudo eliminar la caché local de $dirName."
+                }
             }
         }
-        runCatching {
-            val loader = context.imageLoader
-            loader.memoryCache?.clear()
-            loader.diskCache?.clear()
-        }
+        val loader = context.imageLoader
+        loader.memoryCache?.clear()
+        loader.diskCache?.clear()
     }
 }

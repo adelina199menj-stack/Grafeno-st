@@ -1,7 +1,6 @@
 package com.example.ui.screens.settings
 
 import android.content.Context
-import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModel
@@ -12,6 +11,7 @@ import com.example.core.monitoring.RuntimeMetricsMonitor
 import com.example.core.monitoring.RuntimeMetricsSnapshot
 import com.example.data.local.ServerHealthEntity
 import com.example.data.remote.firebase.CloudSyncState
+import com.example.data.repository.AccountDeletionWorkflow
 import com.example.data.repository.AnimeRepository
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AudioTrackType
@@ -150,62 +150,50 @@ class SettingsViewModel(
             _deleteAccountError.value = null
             try {
                 val activeUser = if (com.example.ui.auth.isFirebaseConfigured(context)) {
-                    runCatching { Firebase.auth.currentUser }.getOrNull()
+                    Firebase.auth.currentUser
                 } else {
                     null
                 }
                 if (activeUser != null) {
                     val uid = activeUser.uid
-                    val reauthResult = reauthenticateWithGoogle(context, credentialManager, activeUser)
-                    if (reauthResult.isFailure) {
-                        val msg = reauthResult.exceptionOrNull()?.message
-                            ?: "No se pudo verificar tu cuenta de Google. No se eliminó ningún dato."
-                        _deleteAccountError.value = msg
-                        postNotice(msg, NotificationSeverity.WARNING, dedupKey = "delete_account")
-                        return@launch
-                    }
-
-                    val cloudResult = repository.deleteCloudAccountData(uid)
-                    if (cloudResult.isFailure) {
-                        val msg = cloudResult.exceptionOrNull()?.message
-                            ?: "No se pudieron eliminar tus datos en la nube. Intenta de nuevo."
-                        _deleteAccountError.value = msg
-                        postNotice(msg, NotificationSeverity.ERROR, dedupKey = "delete_account")
-                        return@launch
-                    }
-
-                    val authDeleteError = withContext(NonCancellable) {
-                        var deleteFailure: Throwable? = null
-                        try {
+                    AccountDeletionWorkflow(
+                        verifyIdentity = { expectedUid ->
+                            check(Firebase.auth.currentUser?.uid == expectedUid) {
+                                "La sesión cambió o expiró. Vuelve a iniciar sesión e inténtalo de nuevo."
+                            }
+                        },
+                        reauthenticate = { expectedUid ->
+                            check(expectedUid == activeUser.uid) { "La identidad autenticada no coincide." }
+                            reauthenticateWithGoogle(context, credentialManager, activeUser).getOrThrow()
+                        },
+                        markDeletionPending = { expectedUid ->
+                            repository.preferences.markAccountDeletionPending(expectedUid)
+                        },
+                        deleteCloudData = { expectedUid ->
+                            repository.deleteCloudAccountData(expectedUid).getOrThrow()
+                        },
+                        wipeLocalData = { expectedUid ->
+                            repository.wipeAllLocalAccountData(expectedUid)
+                            notificationHub?.clearAll()
+                        },
+                        clearCredentialState = {
+                            credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                        },
+                        deleteAuthAccount = { expectedUid ->
+                            check(Firebase.auth.currentUser?.uid == expectedUid) {
+                                "La sesión cambió antes de eliminar la cuenta."
+                            }
                             activeUser.delete().await()
-                        } catch (e: Exception) {
-                            deleteFailure = e
-                        }
-                        if (deleteFailure != null) {
-                            Log.e("SettingsViewModel", "Failed to delete Firebase Auth user", deleteFailure)
-                            return@withContext deleteFailure
-                        }
-                        runCatching { repository.wipeAllLocalAccountData(uid) }
-                            .onFailure { Log.w("SettingsViewModel", "Local wipe warning: ${it.message}", it) }
-                        runCatching { notificationHub?.clearAll() }
-                        runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
-                            .onFailure { Log.w("SettingsViewModel", "Credential clear warning: ${it.message}", it) }
-                        runCatching { Firebase.auth.signOut() }
-                        null
-                    }
-
-                    if (authDeleteError != null) {
-                        val msg = authDeleteError.localizedMessage
-                            ?: "No se pudo eliminar la cuenta de autenticación. Intenta de nuevo."
-                        _deleteAccountError.value = msg
-                        postNotice(msg, NotificationSeverity.ERROR, dedupKey = "delete_account")
-                        return@launch
-                    }
+                            Firebase.auth.signOut()
+                        },
+                        clearDeletionPending = { expectedUid ->
+                            repository.preferences.clearAccountDeletionPending(expectedUid)
+                        },
+                    ).execute(uid)
                 } else {
                     withContext(NonCancellable) {
-                        runCatching { repository.wipeAllLocalAccountData("guest") }
-                            .onFailure { Log.w("SettingsViewModel", "Guest local wipe warning: ${it.message}", it) }
-                        runCatching { notificationHub?.clearAll() }
+                        repository.wipeAllLocalAccountData("guest")
+                        notificationHub?.clearAll()
                         _cacheSizeMb.value = runCatching { repository.getCacheSizeMb() }.getOrDefault(0.0)
                     }
                 }
@@ -389,9 +377,19 @@ class SettingsViewModel(
 
     fun clearCache() {
         viewModelScope.launch {
-            repository.clearAllCache()
-            _cacheSizeMb.value = repository.getCacheSizeMb()
-            postNotice("Caché en disco limpiado.", NotificationSeverity.SUCCESS, dedupKey = "settings_cache")
+            try {
+                repository.clearAllCache()
+                _cacheSizeMb.value = repository.getCacheSizeMb()
+                postNotice("Caché en disco limpiado.", NotificationSeverity.SUCCESS, dedupKey = "settings_cache")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                postNotice(
+                    e.localizedMessage ?: "No se pudo limpiar la caché.",
+                    NotificationSeverity.ERROR,
+                    dedupKey = "settings_cache",
+                )
+            }
         }
     }
 

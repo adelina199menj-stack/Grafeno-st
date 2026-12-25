@@ -286,6 +286,9 @@ data class UserBanRecord(
 
     fun isActiveAt(nowMs: Long = System.currentTimeMillis()): Boolean =
         banned && (expiresAtMs <= 0L || nowMs < expiresAtMs)
+
+    fun hidesPublicProfileAt(nowMs: Long = System.currentTimeMillis()): Boolean =
+        isActiveAt(nowMs) && hidesPublicProfile
 }
 
 enum class BanDurationOption(val label: String, val durationMs: Long) {

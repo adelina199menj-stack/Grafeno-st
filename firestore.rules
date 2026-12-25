@@ -86,6 +86,22 @@ service cloud.firestore {
       return isBanFlagActive(uid, 'hidePublicProfile');
     }
 
+    function isPublicProfileVisible(uid) {
+      let profilePath = /databases/$(database)/documents/public_profiles/$(uid);
+      return exists(profilePath) &&
+             get(profilePath).data.get('publicVisible', true) == true &&
+             !isPublicProfileHidden(uid);
+    }
+
+    function publicVisibilityMatchesBanAfter(uid) {
+      let profilePath = /databases/$(database)/documents/public_profiles/$(uid);
+      let banPath = /databases/$(database)/documents/user_bans/$(uid);
+      return !existsAfter(profilePath) ||
+             getAfter(profilePath).data.get('publicVisible', true) ==
+               !(existsAfter(banPath) &&
+                 isBanFlagActiveFromData(getAfter(banPath).data, 'hidePublicProfile'));
+    }
+
     function isPointEarningBlocked(uid) {
       return isBanFlagActive(uid, 'blockPointEarning');
     }
@@ -443,6 +459,7 @@ service cloud.firestore {
         'avatarType', 'avatarValue', 'bannerType', 'bannerValue',
         'commentBannerType', 'commentBannerValue', 'bannerAlignX', 'bannerAlignY',
         'frameScale', 'showPublicLibrary', 'visibleStatuses', 'badges', 'pinnedFavorites',
+        'publicVisible',
         'genreStats', 'recentActivityTitle', 'recentActivityDetail', 'totalWatchMinutes',
         'activeFrame', 'activeEffect', 'bannerGradient',
         'frameMediaType', 'frameMediaValue', 'placementConfig', 'bannerAudio',
@@ -497,6 +514,7 @@ service cloud.firestore {
              data.get('frameScale', 1.0) >= 0.60 && data.get('frameScale', 1.0) <= 1.85 &&
              data.get('frameMediaValue', '').size() <= 220000 &&
              data.showPublicLibrary is bool &&
+             data.get('publicVisible', true) is bool &&
              data.visibleStatuses.size() <= 3 &&
              data.badges.size() <= 4 &&
              hasSafePublicBadges(data.badges, userId) &&
@@ -516,6 +534,7 @@ service cloud.firestore {
              (!('bannerGradient' in data) || isValidBannerGradient(data.bannerGradient)) &&
              (!('placementConfig' in data) || isValidCosmeticPlacement(data.placementConfig)) &&
              (!('bannerAudio' in data) || isValidBannerAudio(data.bannerAudio)) &&
+             data.get('publicVisible', true) == true &&
              (!('adminIdentity' in data) || (hasAdminCap('canCustomizeIdentity') && isValidAdminIdentity(data.adminIdentity)));
     }
 
@@ -530,7 +549,28 @@ service cloud.firestore {
                    d.updatedAtMs is int && d.updatedAtMs >= 0 &&
                    isValidTimestamp(d.updatedAt)
                  )
-               : (request.auth.uid == userId
+               : (changed.hasAny(['publicVisible']) &&
+                  d.get('publicVisible', true) != prev.get('publicVisible', true)
+                   ? (
+                       changed.hasOnly(['publicVisible', 'updatedAtMs', 'updatedAt']) &&
+                       d.get('publicVisible', true) is bool &&
+                       d.updatedAtMs is int && d.updatedAtMs >= 0 &&
+                       isValidTimestamp(d.updatedAt) &&
+                       (
+                         (
+                           hasAdminCap('canModerateUsers') &&
+                           (isSuperAdmin() || (canModerateTarget(userId) && !isProtectedStaffProfile(prev))) &&
+                           publicVisibilityMatchesBanAfter(userId)
+                         ) ||
+                         (
+                           request.auth.uid == userId &&
+                           d.get('publicVisible', true) == true &&
+                           !isAppBlocked(userId) &&
+                           !isPublicProfileHidden(userId)
+                         )
+                       )
+                     )
+                   : (request.auth.uid == userId
                    ? (
                        !isAppBlocked(request.auth.uid) &&
                        isValidPublicProfileScalars(d, userId) &&
@@ -545,12 +585,13 @@ service cloud.firestore {
                        hasAdminCap('canModerateUsers') &&
                        (isSuperAdmin() || (canModerateTarget(userId) && !isProtectedStaffProfile(prev))) &&
                        changed.hasOnly(['handle', 'handleLower', 'updatedAtMs', 'updatedAt']) &&
+                       d.get('publicVisible', true) == prev.get('publicVisible', true) &&
                        isValidHandleFormat(d.get('handle', '')) &&
                        d.get('handleLower', '') == d.get('handle', '') &&
                        d.updatedAtMs is int && d.updatedAtMs >= 0 &&
                        isValidTimestamp(d.updatedAt)
                      )
-                 )
+                 ))
              );
     }
 
@@ -1791,7 +1832,11 @@ service cloud.firestore {
 
     // Collection: /usernames/{handleLower} (Global atomic handle registry)
     match /usernames/{handleLower} {
-      allow get: if isValidId(handleLower);
+      allow get: if isValidId(handleLower) &&
+                   (resource == null ||
+                    isOwner(resource.data.userId) ||
+                    hasAdminCap('canModerateUsers') ||
+                    isPublicProfileVisible(resource.data.userId));
       allow list: if false;
 
       allow create: if isValidHandleFormat(handleLower) &&
@@ -1827,14 +1872,20 @@ service cloud.firestore {
                        );
     }
 
-    // Collection: /public_profiles/{userId} (PII-free public profiles readable by all)
+    // Collection: /public_profiles/{userId} (public reads require a visible marker)
     match /public_profiles/{userId} {
-      allow get: if isValidId(userId);
+      allow get: if isValidId(userId) &&
+                   (isOwner(userId) || hasAdminCap('canModerateUsers') || isPublicProfileVisible(userId));
+      // Legacy profiles created before publicVisible existed must remain
+      // discoverable. Hidden profiles are filtered by publicVisible in the
+      // repository and by public reads below.
       allow list: if true;
 
       allow create: if isValidId(userId) &&
                        isOwner(userId) &&
                        !isAppBlocked(request.auth.uid) &&
+                       !isPublicProfileHidden(request.auth.uid) &&
+                       incoming().get('publicVisible', true) == true &&
                        isValidPublicProfile(request.resource.data, userId);
 
       allow update: if isValidId(userId) &&
@@ -1845,8 +1896,16 @@ service cloud.firestore {
 
       // Subcollection: /public_profiles/{userId}/public_library/{docId}
       match /public_library/{docId} {
-        allow get: if isValidId(userId) && isValidId(docId);
-        allow list: if isValidId(userId);
+        allow get: if isValidId(userId) && isValidId(docId) &&
+                     (isOwner(userId) ||
+                      hasAdminCap('canModerateUsers') ||
+                      (isPublicProfileVisible(userId) &&
+                       get(/databases/$(database)/documents/public_profiles/$(userId)).data.get('showPublicLibrary', false) == true));
+        allow list: if isValidId(userId) &&
+                      (isOwner(userId) ||
+                       hasAdminCap('canModerateUsers') ||
+                       (isPublicProfileVisible(userId) &&
+                        get(/databases/$(database)/documents/public_profiles/$(userId)).data.get('showPublicLibrary', false) == true));
 
         allow create: if isValidId(userId) &&
                          isValidId(docId) &&
@@ -2220,6 +2279,7 @@ service cloud.firestore {
       allow create: if isValidId(userId) &&
                        hasAdminCap('canModerateUsers') &&
                        canModerateTarget(userId) &&
+                       publicVisibilityMatchesBanAfter(userId) &&
                        incoming().keys().hasAll([
                          'userId', 'username', 'banned', 'reason',
                          'bannedBy', 'updatedAtMs', 'createdAt', 'updatedAt'
@@ -2236,6 +2296,7 @@ service cloud.firestore {
       allow update: if isValidId(userId) &&
                        hasAdminCap('canModerateUsers') &&
                        canModerateTarget(userId) &&
+                       publicVisibilityMatchesBanAfter(userId) &&
                        isValidUserBan(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&

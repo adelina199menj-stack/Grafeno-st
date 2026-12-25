@@ -69,7 +69,9 @@ class CommunityProfileRepository(
         emitAll(
             query.snapshots()
                 .map<com.google.firebase.firestore.QuerySnapshot, CommunityLoadState<List<PublicUserProfile>>> { snap ->
-                    val profiles = snap.documents.mapNotNull(::snapshotToPublicUserProfile)
+                    val profiles = snap.documents
+                        .filter { it.getBoolean("publicVisible") != false }
+                        .mapNotNull(::snapshotToPublicUserProfile)
                     CommunityLoadState.Success(profiles)
                 }
                 .catch { error ->
@@ -100,6 +102,7 @@ class CommunityProfileRepository(
                     .get()
                     .await()
                 handleSnap.documents.forEach { docSnap ->
+                    if (docSnap.getBoolean("publicVisible") == false) return@forEach
                     val domain = snapshotToPublicUserProfile(docSnap) ?: return@forEach
                     if (domain.userId.isNotBlank()) byUserMap[domain.userId] = domain
                 }
@@ -114,6 +117,7 @@ class CommunityProfileRepository(
                     .get()
                     .await()
                 nameSnap.documents.forEach { docSnap ->
+                    if (docSnap.getBoolean("publicVisible") == false) return@forEach
                     val domain = snapshotToPublicUserProfile(docSnap) ?: return@forEach
                     if (domain.userId.isNotBlank()) byUserMap.putIfAbsent(domain.userId, domain)
                 }
@@ -807,6 +811,41 @@ class CommunityProfileRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restorePublicVisibilityIfAllowed(userId: String): Result<Boolean> {
+        val uid = sanitizeFirestoreDocId(userId.trim())
+        val authenticatedUid = auth.currentUser?.uid
+        if (uid.isBlank() || uid == "guest" || authenticatedUid != uid) {
+            return Result.failure(SecurityException("Solo puedes restaurar la visibilidad de tu propio perfil."))
+        }
+        val profileRef = db.collection("public_profiles").document(uid)
+        return try {
+            val banSnap = db.collection("user_bans").document(uid).get().await()
+            val ban = banSnap.toObject(UserBanRecordDoc::class.java)?.toDomain()
+            if (ban?.hidesPublicProfileAt() == true) {
+                return Result.success(false)
+            }
+
+            val profileSnap = profileRef.get().await()
+            if (!profileSnap.exists() || profileSnap.getBoolean("publicVisible") != false) {
+                return Result.success(false)
+            }
+
+            val restoreResult = updatePublicProfileFields(uid, mapOf("publicVisible" to true))
+            if (restoreResult.isFailure) {
+                return Result.failure(
+                    restoreResult.exceptionOrNull()
+                        ?: IllegalStateException("No se pudo restaurar la visibilidad del perfil."),
+                )
+            }
+            Result.success(true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, profileRef.path)
             Result.failure(e)
         }
     }

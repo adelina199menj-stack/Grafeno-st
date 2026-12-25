@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -98,7 +99,6 @@ import com.example.ui.theme.rememberSupportsRealtimeBlur
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import kotlin.math.roundToInt
 
 private data class NotificationQuickTemplate(
@@ -1029,6 +1029,7 @@ private fun NotificationHistoryCard(
     onStop: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val locale = LocalConfiguration.current.locales[0]
     val presetTheme = LocalArcticTheme.current
     val statusColor = when (status) {
         NotificationCampaignStatus.ACTIVE -> KoriPalette.BadgeEmerald
@@ -1144,7 +1145,7 @@ private fun NotificationHistoryCard(
                         append(" • ${campaign.durationMs / 1000L}s")
                     }
                     if (campaign.createdAtMs > 0L) {
-                        append(" • ${SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date(campaign.createdAtMs))}")
+                        append(" • ${SimpleDateFormat("dd MMM HH:mm", locale).format(Date(campaign.createdAtMs))}")
                     }
                 },
                 style = MaterialTheme.typography.labelSmall,

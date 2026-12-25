@@ -3,6 +3,7 @@ const {
   assertFails,
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
+const assert = require("node:assert/strict");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
 
@@ -183,6 +184,7 @@ function validPublicProfilePayload(uid) {
     bannerType: "PRESET",
     bannerValue: "banner_aurora_sky",
     showPublicLibrary: true,
+    publicVisible: true,
     visibleStatuses: ["WATCHING", "COMPLETED"],
     badges: ["Coleccionista", "Mecha"],
     activeFrame: validFrameConfig(),
@@ -438,8 +440,8 @@ test("PublicProfiles & PublicLibrary: public readable by guests and others; edit
   const alicePublicRef = aliceDb.collection("public_profiles").doc(ALICE_UID);
   await assertSucceeds(alicePublicRef.set(validPublicProfilePayload(ALICE_UID)));
 
-  // Public reads succeed for both guests and other signed-in users
-  await assertSucceeds(guestDb.collection("public_profiles").get());
+  // Direct profile reads and the visibility-constrained directory are public.
+  await assertSucceeds(guestDb.collection("public_profiles").where("publicVisible", "==", true).get());
   await assertSucceeds(guestDb.collection("public_profiles").doc(ALICE_UID).get());
   await assertSucceeds(bobDb.collection("public_profiles").doc(ALICE_UID).get());
 
@@ -533,6 +535,166 @@ test("PublicProfiles & PublicLibrary: public readable by guests and others; edit
     })
   );
   await assertSucceeds(aliceLibCol.doc("sousou-no-frieren").delete());
+});
+
+test("Hidden public profiles, libraries, and handles are inaccessible except to the owner and moderators", async () => {
+  const hiddenUid = "hidden_profile_uid";
+  const visibleUid = "visible_profile_uid";
+  const privateLibraryUid = "private_library_uid";
+  const hiddenProfile = {
+    ...validPublicProfilePayload(hiddenUid),
+    handle: "hidden_handle",
+    handleLower: "hidden_handle",
+    publicVisible: false,
+  };
+  const visibleProfile = {
+    ...validPublicProfilePayload(visibleUid),
+    handle: "visible_handle",
+    handleLower: "visible_handle",
+  };
+  const privateLibraryProfile = {
+    ...validPublicProfilePayload(privateLibraryUid),
+    showPublicLibrary: false,
+  };
+  const hiddenLibraryItem = validPublicLibraryPayload(hiddenUid, "hidden-title");
+  const hiddenHandle = {
+    handle: "hidden_handle",
+    handleLower: "hidden_handle",
+    userId: hiddenUid,
+    updatedAtMs: Date.now(),
+    createdAt: pastDate(),
+    updatedAt: pastDate(),
+  };
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const seedDb = context.firestore();
+    await seedDb.collection("public_profiles").doc(hiddenUid).set(hiddenProfile);
+    await seedDb.collection("public_profiles").doc(visibleUid).set(visibleProfile);
+    await seedDb.collection("public_profiles").doc(privateLibraryUid).set(privateLibraryProfile);
+    await seedDb.collection("public_profiles").doc(hiddenUid)
+      .collection("public_library").doc("hidden-title").set(hiddenLibraryItem);
+    await seedDb.collection("public_profiles").doc(privateLibraryUid)
+      .collection("public_library").doc("private-title")
+      .set(validPublicLibraryPayload(privateLibraryUid, "private-title"));
+    await seedDb.collection("usernames").doc("hidden_handle").set(hiddenHandle);
+    await seedDb.collection("user_bans").doc(hiddenUid).set({
+      userId: hiddenUid,
+      banned: true,
+      hidePublicProfile: true,
+      expiresAtMs: 0,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(hiddenUid).firestore();
+  const otherDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const visibleOwnerDb = testEnv.authenticatedContext(visibleUid).firestore();
+  const guestDb = testEnv.unauthenticatedContext().firestore();
+  const moderatorDb = testEnv.authenticatedContext("admin_uid_001", {
+    email: "saoblood77@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(ownerDb.collection("public_profiles").doc(hiddenUid).get());
+  await assertFails(otherDb.collection("public_profiles").doc(hiddenUid).get());
+  await assertFails(guestDb.collection("public_profiles").doc(hiddenUid).get());
+  await assertFails(otherDb.collection("public_profiles").doc(hiddenUid)
+    .collection("public_library").doc("hidden-title").get());
+  await assertFails(guestDb.collection("public_profiles").doc(hiddenUid)
+    .collection("public_library").get());
+  await assertFails(otherDb.collection("public_profiles").doc(privateLibraryUid)
+    .collection("public_library").doc("private-title").get());
+  await assertFails(guestDb.collection("public_profiles").doc(privateLibraryUid)
+    .collection("public_library").get());
+  await assertSucceeds(testEnv.authenticatedContext(privateLibraryUid).firestore()
+    .collection("public_profiles").doc(privateLibraryUid)
+    .collection("public_library").doc("private-title").get());
+  await assertSucceeds(ownerDb.collection("public_profiles").doc(hiddenUid)
+    .collection("public_library").doc("hidden-title").get());
+  await assertFails(otherDb.collection("usernames").doc("hidden_handle").get());
+  await assertFails(visibleOwnerDb.collection("public_profiles").doc(visibleUid).update({
+    publicVisible: false,
+    updatedAtMs: Date.now(),
+    updatedAt: pastDate(),
+  }));
+
+  const directory = await assertSucceeds(
+    guestDb.collection("public_profiles").where("publicVisible", "==", true).get()
+  );
+  assert.equal(directory.docs.length, 2);
+  assert.deepEqual(new Set(directory.docs.map((doc) => doc.id)), new Set([visibleUid, privateLibraryUid]));
+  await assertSucceeds(guestDb.collection("public_profiles").get());
+
+  await assertSucceeds(moderatorDb.collection("public_profiles").doc(hiddenUid).get());
+  await assertSucceeds(moderatorDb.collection("public_profiles").get());
+  await assertSucceeds(moderatorDb.collection("public_profiles").doc(hiddenUid)
+    .collection("public_library").get());
+
+  const visibilityBanRef = moderatorDb.collection("user_bans").doc(visibleUid);
+  const visibleProfileRef = moderatorDb.collection("public_profiles").doc(visibleUid);
+  const visibilityBan = {
+    userId: visibleUid,
+    username: "Visible",
+    banned: true,
+    sanctionLevel: "MEDIUM",
+    blockAppAccess: false,
+    blockComments: true,
+    hidePublicProfile: true,
+    blockPointEarning: false,
+    blockStoreAccess: false,
+    penaltyPoints: 0,
+    reason: "Prueba de ocultación",
+    bannedBy: "saoblood77@gmail.com",
+    expiresAtMs: 0,
+    updatedAtMs: Date.now(),
+    createdAt: pastDate(),
+    updatedAt: pastDate(),
+  };
+  await assertFails(visibilityBanRef.set(visibilityBan));
+  await assertSucceeds(moderatorDb.runTransaction(async (tx) => {
+    tx.set(visibilityBanRef, visibilityBan);
+    tx.update(visibleProfileRef, {
+      publicVisible: false,
+      updatedAtMs: Date.now(),
+      updatedAt: pastDate(),
+    });
+  }));
+  await assertFails(guestDb.collection("public_profiles").doc(visibleUid).get());
+
+  await assertSucceeds(moderatorDb.runTransaction(async (tx) => {
+    tx.update(visibilityBanRef, {
+      banned: false,
+      sanctionLevel: "NONE",
+      blockAppAccess: false,
+      blockComments: false,
+      hidePublicProfile: false,
+      blockPointEarning: false,
+      blockStoreAccess: false,
+      updatedAtMs: Date.now(),
+      updatedAt: pastDate(),
+    });
+    tx.update(visibleProfileRef, {
+      publicVisible: true,
+      updatedAtMs: Date.now(),
+      updatedAt: pastDate(),
+    });
+  }));
+  await assertSucceeds(guestDb.collection("public_profiles").doc(visibleUid).get());
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const seedDb = context.firestore();
+    await seedDb.collection("user_bans").doc(visibleUid).set({
+      ...visibilityBan,
+      expiresAtMs: Date.now() - 1000,
+    });
+    await seedDb.collection("public_profiles").doc(visibleUid).update({
+      publicVisible: false,
+    });
+  });
+  await assertSucceeds(visibleOwnerDb.collection("public_profiles").doc(visibleUid).update({
+    publicVisible: true,
+    updatedAtMs: Date.now(),
+    updatedAt: pastDate(),
+  }));
 });
 
 test("CommunityCosmetics: public read, creator create/edit/delete, and +1 usageCount increment rule", async () => {
@@ -1198,7 +1360,14 @@ test("UserBans: admin can ban/unban, purge public profile, and banned users are 
   await assertFails(bobDb.collection("user_bans").get());
 
   // Admin bans Alice and deletes her public profile
-  await assertSucceeds(adminDb.collection("user_bans").doc(ALICE_UID).set(banPayload));
+  await assertSucceeds(adminDb.runTransaction(async (tx) => {
+    tx.set(adminDb.collection("user_bans").doc(ALICE_UID), banPayload);
+    tx.update(adminDb.collection("public_profiles").doc(ALICE_UID), {
+      publicVisible: false,
+      updatedAtMs: Date.now(),
+      updatedAt: pastDate(),
+    });
+  }));
   await assertSucceeds(adminDb.collection("public_profiles").doc(ALICE_UID).delete());
   await assertSucceeds(adminDb.collection("user_bans").get());
 
@@ -1659,6 +1828,12 @@ test("AdminRoles, Delegated Capabilities, EconomyConfig, AuditLogs & Duration-aw
       userId: ALICE_UID,
       username: "AliceArtica",
       banned: true,
+      sanctionLevel: "HIGH",
+      blockAppAccess: true,
+      blockComments: true,
+      hidePublicProfile: false,
+      blockPointEarning: false,
+      blockStoreAccess: false,
       reason: "Suspensión temporal",
       bannedBy: "usermod@example.com",
       expiresAtMs: Date.now() + 3600000,
@@ -2224,7 +2399,18 @@ test("episode_comments: public read, auth/anti-injection/rate-limit/ban enforcem
     bobDb.collection("episode_comments").doc("cmt_root_01").collection("likes").doc(BOB_UID).get()
   );
 
-  // 10. Bob can post a 1-level reply referencing cmt_root_01
+  // 10. Bob can atomically remove his own like and decrement the counter.
+  const unlikeBatch = bobDb.batch();
+  unlikeBatch.delete(
+    bobDb.collection("episode_comments").doc("cmt_root_01").collection("likes").doc(BOB_UID)
+  );
+  unlikeBatch.update(bobDb.collection("episode_comments").doc("cmt_root_01"), {
+    likesCount: 0,
+    updatedAt: pastDate(100),
+  });
+  await assertSucceeds(unlikeBatch.commit());
+
+  // 11. Bob can post a 1-level reply referencing cmt_root_01
   const replyTs = pastDate(300);
   const replyBatch = bobDb.batch();
   replyBatch.set(bobDb.collection("comment_rate_limits").doc(BOB_UID), {
@@ -3163,8 +3349,8 @@ test("Hierarchy & 3-Tier Sanctions & PenaltyPoints: enforce rank levels, granula
   );
 
   // MEDIUM sanction: blocks comments, public profile, points, and store access
-  await assertSucceeds(
-    adminLvlDb.collection("user_bans").doc(regularUid).update({
+  await assertSucceeds(adminLvlDb.runTransaction(async (tx) => {
+    tx.update(adminLvlDb.collection("user_bans").doc(regularUid), {
       sanctionLevel: "MEDIUM",
       blockAppAccess: false,
       blockComments: true,
@@ -3176,8 +3362,13 @@ test("Hierarchy & 3-Tier Sanctions & PenaltyPoints: enforce rank levels, granula
       bannedBy: "admin80@example.com",
       updatedAtMs: nowMs + 2,
       updatedAt: pastDate(1000),
-    })
-  );
+    });
+    tx.update(adminLvlDb.collection("public_profiles").doc(regularUid), {
+      publicVisible: false,
+      updatedAtMs: nowMs + 2,
+      updatedAt: pastDate(1000),
+    });
+  }));
   await assertFails(
     userDb.collection("users").doc(regularUid).collection("point_claims").doc("state").update({
       dailyDateKey: "2026-12-19", dailyEarnedPoints: 20, lifetimeEarnedPoints: 20, updatedAtMs: nowMs + 3, updatedAt: pastDate(500),
@@ -3856,5 +4047,8 @@ test("Notifications: broadcast public read, direct privacy isolation, admin log 
   );
   await assertFails(
     guestDb.collection("users").doc(ALICE_UID).collection("direct_notifications").doc("ntf_dir_01").get()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("direct_notifications").doc("ntf_dir_01").delete()
   );
 });

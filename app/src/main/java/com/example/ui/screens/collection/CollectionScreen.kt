@@ -1,7 +1,8 @@
 package com.example.ui.screens.collection
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -24,12 +25,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -64,6 +67,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +106,7 @@ fun CollectionScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val preset = LocalArcticTheme.current
+    val design = com.example.ui.theme.LocalAppDesign.current
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     val savedListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
@@ -113,18 +121,24 @@ fun CollectionScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(start = contentStartPadding)
-            .statusBarsPadding()
-            .padding(top = 12.dp),
+            .padding(start = contentStartPadding),
+        contentAlignment = Alignment.TopCenter,
     ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 960.dp)
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(top = design.spacing.screenVertical),
+        ) {
         // Header + Compact Segmented Switch (Guardados / Historial)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = design.spacing.screenHorizontal),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -136,23 +150,33 @@ fun CollectionScreen(
             )
 
             GlassCard(
-                shape = RoundedCornerShape(22.dp),
+                shape = design.shapes.pill,
                 containerColor = preset.glassSurfaceElevated,
                 contentPadding = PaddingValues(3.dp),
             ) {
                 Row(
+                    modifier = Modifier.selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CollectionSection.entries.forEach { section ->
                         val selected = state.activeSection == section
                         val count = if (section == CollectionSection.SAVED) state.allSavedCount else state.historyCount
+                        val tabColor by animateColorAsState(
+                            targetValue = if (selected) preset.primaryAccent else Color.Transparent,
+                            animationSpec = design.motion.colorEffectSpec,
+                            label = "collection_tab_color",
+                        )
                         Box(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(19.dp))
-                                .background(if (selected) preset.primaryAccent else Color.Transparent)
-                                .clickable { viewModel.selectSection(section) }
+                                .clip(design.shapes.pill)
+                                .background(tabColor)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.Tab,
+                                    onClick = { viewModel.selectSection(section) },
+                                )
                                 .testTag("collection_tab_${section.name.lowercase()}")
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center,
@@ -177,7 +201,7 @@ fun CollectionScreen(
                 onValueChange = viewModel::updateFilterQuery,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = design.spacing.screenHorizontal, vertical = 10.dp)
                     .testTag("collection_local_filter"),
                 placeholder = {
                     Text(
@@ -190,7 +214,7 @@ fun CollectionScreen(
                     )
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = design.shapes.input,
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Search,
@@ -230,13 +254,21 @@ fun CollectionScreen(
                 isSignedIn = isSignedIn,
                 location = com.example.domain.model.EventDisplayLocation.COLLECTION,
                 onEventCtaClick = onEventCtaClick,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = design.spacing.screenHorizontal, vertical = 6.dp),
             )
         }
 
         AnimatedContent(
             targetState = state.activeSection,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+            transitionSpec = {
+                if (design.motion.reducedMotion) {
+                    androidx.compose.animation.EnterTransition.None togetherWith
+                        androidx.compose.animation.ExitTransition.None
+                } else {
+                    fadeIn(design.motion.fadeEffectSpec) togetherWith
+                        fadeOut(design.motion.fadeEffectSpec)
+                }
+            },
             modifier = Modifier.fillMaxSize(),
             label = "collection_section_content",
         ) { section ->
@@ -290,6 +322,7 @@ fun CollectionScreen(
                 )
             }
         }
+    }
     }
 
     if (showClearHistoryDialog) {
@@ -345,6 +378,7 @@ private fun SavedSectionContent(
     listState: androidx.compose.foundation.lazy.LazyListState,
 ) {
     val preset = LocalArcticTheme.current
+    val design = com.example.ui.theme.LocalAppDesign.current
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -352,14 +386,15 @@ private fun SavedSectionContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                    .padding(horizontal = design.spacing.screenHorizontal, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     StatusFilterPill(
@@ -397,7 +432,7 @@ private fun SavedSectionContent(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .clip(design.shapes.chip)
-                            .clickable { sortMenuExpanded = true }
+                            .clickable(role = Role.Button) { sortMenuExpanded = true }
                             .testTag("collection_sort_button"),
                     ) {
                         Row(
@@ -467,8 +502,8 @@ private fun SavedSectionContent(
                     .fillMaxSize()
                     .testTag("collection_saved_list"),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
+                    start = design.spacing.screenHorizontal,
+                    end = design.spacing.screenHorizontal,
                     top = 8.dp,
                     bottom = contentBottomPadding + 20.dp,
                 ),
@@ -497,32 +532,43 @@ private fun SavedAnimeRowCard(
     onRemove: () -> Unit,
 ) {
     val preset = LocalArcticTheme.current
+    val design = com.example.ui.theme.LocalAppDesign.current
     val currentStatus = WatchStatus.fromName(item.watchStatus)
     val statusColor = when (currentStatus) {
         WatchStatus.WATCHING -> preset.primaryAccent
         WatchStatus.PLAN_TO_WATCH -> KoriPalette.BadgeAmber
         WatchStatus.COMPLETED -> KoriPalette.BadgeEmerald
     }
+    val progress = if (item.episodesCount > 0) {
+        (item.lastWatchedEpisode.toFloat() / item.episodesCount.toFloat()).coerceIn(0f, 1f)
+    } else {
+        null
+    }
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress ?: 0f,
+        animationSpec = design.motion.indicatorLeadSpec,
+        label = "saved_episode_progress",
+    )
     var menuExpanded by remember { mutableStateOf(false) }
 
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("saved_row_${item.slug}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = design.shapes.cardCompact,
         onClick = onOpen,
         contentPadding = PaddingValues(10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(design.spacing.cardGap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
                 modifier = Modifier
                     .width(68.dp)
                     .aspectRatio(0.70f),
-                shape = RoundedCornerShape(12.dp),
+                shape = design.shapes.badge,
                 color = preset.glassSurfaceElevated,
             ) {
                 AsyncPosterImage(
@@ -553,7 +599,7 @@ private fun SavedAnimeRowCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = design.shapes.badge,
                         color = statusColor.copy(alpha = 0.16f),
                         border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
                     ) {
@@ -594,7 +640,7 @@ private fun SavedAnimeRowCard(
                 }
 
                 val progressText = when {
-                    item.episodesCount > 0 -> "Ep. ${item.lastWatchedEpisode} / ${item.episodesCount}"
+                    progress != null -> "Ep. ${item.lastWatchedEpisode} / ${item.episodesCount}"
                     item.lastWatchedEpisode > 0 -> "Visto hasta Ep. ${item.lastWatchedEpisode}"
                     else -> "Sin episodios vistos aún"
                 }
@@ -604,19 +650,20 @@ private fun SavedAnimeRowCard(
                     color = KoriPalette.TextSecondary,
                 )
 
-                if (item.episodesCount > 0) {
-                    val fraction = (item.lastWatchedEpisode.toFloat() / item.episodesCount.toFloat())
-                        .coerceIn(0f, 1f)
+                if (progress != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(4.dp)
                             .clip(CircleShape)
-                            .background(KoriPalette.DividerSubtle),
+                            .background(KoriPalette.DividerSubtle)
+                            .semantics {
+                                progressBarRangeInfo = ProgressBarRangeInfo(animatedProgress, 0f..1f)
+                            },
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(fraction)
+                                .fillMaxWidth(animatedProgress)
                                 .height(4.dp)
                                 .clip(CircleShape)
                                 .background(statusColor),
@@ -704,6 +751,8 @@ private fun HistorySectionContent(
     listState: androidx.compose.foundation.lazy.LazyListState,
 ) {
     val preset = LocalArcticTheme.current
+    val design = com.example.ui.theme.LocalAppDesign.current
+    val visibleHistoryCount = state.historyGroups.sumOf { it.entries.size }
 
     if (state.historyCount == 0) {
         CollectionEmptyState(
@@ -734,8 +783,8 @@ private fun HistorySectionContent(
                 .fillMaxSize()
                 .testTag("collection_history_list"),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
+                start = design.spacing.screenHorizontal,
+                end = design.spacing.screenHorizontal,
                 top = 4.dp,
                 bottom = contentBottomPadding + 20.dp,
             ),
@@ -748,7 +797,11 @@ private fun HistorySectionContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${state.historyCount} episodios registrados",
+                        text = if (state.localFilterQuery.isBlank()) {
+                            "$visibleHistoryCount episodios registrados"
+                        } else {
+                            "$visibleHistoryCount resultados"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = KoriPalette.TextSecondary,
                     )
@@ -806,35 +859,41 @@ private fun HistoryRowCard(
     onDelete: () -> Unit,
 ) {
     val preset = LocalArcticTheme.current
+    val design = com.example.ui.theme.LocalAppDesign.current
     val timeLabel = remember(entry.watchedAt) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(entry.watchedAt))
     }
     val progress = if (entry.completed) {
         1f
     } else if (entry.durationMs > 0L) {
-        (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0.03f, 1f)
+        (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
-        0.1f
+        null
     }
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress ?: 0f,
+        animationSpec = design.motion.indicatorLeadSpec,
+        label = "history_episode_progress",
+    )
 
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("history_row_${entry.key}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = design.shapes.cardCompact,
         onClick = onResume,
         contentPadding = PaddingValues(10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(design.spacing.cardGap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
                     .width(84.dp)
                     .aspectRatio(16f / 10f)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(design.shapes.badge)
                     .clickable(onClick = onOpenDetail),
             ) {
                 AsyncPosterImage(
@@ -845,19 +904,24 @@ private fun HistoryRowCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(Color.Black.copy(alpha = 0.45f)),
-                ) {
+                if (progress != null) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(progress)
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
                             .height(3.dp)
-                            .background(if (entry.completed) KoriPalette.BadgeEmerald else preset.primaryAccent),
-                    )
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .semantics {
+                                progressBarRangeInfo = ProgressBarRangeInfo(animatedProgress, 0f..1f)
+                            },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(animatedProgress)
+                                .height(3.dp)
+                                .background(if (entry.completed) KoriPalette.BadgeEmerald else preset.primaryAccent),
+                        )
+                    }
                 }
             }
 
@@ -941,17 +1005,27 @@ private fun StatusFilterPill(
     tag: String,
 ) {
     val preset = LocalArcticTheme.current
+    val design = com.example.ui.theme.LocalAppDesign.current
+    val chipColor by animateColorAsState(
+        targetValue = if (selected) preset.primaryAccent else preset.glassSurfaceElevated,
+        animationSpec = design.motion.colorEffectSpec,
+        label = "collection_filter_color",
+    )
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) preset.primaryAccent else preset.glassSurfaceElevated,
+        shape = design.shapes.chip,
+        color = chipColor,
         border = BorderStroke(
             1.dp,
             if (selected) preset.primaryAccent else preset.glassBorder,
         ),
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clip(design.shapes.chip)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
             .testTag(tag),
     ) {
         Box(
@@ -981,6 +1055,7 @@ private fun CollectionEmptyState(
     bottomPadding: Dp,
 ) {
     val preset = LocalArcticTheme.current
+    val design = com.example.ui.theme.LocalAppDesign.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -990,7 +1065,7 @@ private fun CollectionEmptyState(
     ) {
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
+            shape = design.shapes.panel,
             contentPadding = PaddingValues(24.dp),
         ) {
             Column(
@@ -1033,7 +1108,7 @@ private fun CollectionEmptyState(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = design.shapes.button,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = preset.primaryAccent,
                             contentColor = preset.onPrimaryAccent,
@@ -1046,7 +1121,7 @@ private fun CollectionEmptyState(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = design.shapes.button,
                         border = BorderStroke(1.dp, preset.glassBorder),
                     ) {
                         Text(
