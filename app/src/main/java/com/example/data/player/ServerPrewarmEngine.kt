@@ -4,6 +4,10 @@ import com.example.core.concurrency.AppDispatchers
 import com.example.data.local.KoriDao
 import com.example.data.local.ServerHealthEntity
 import com.example.data.scraper.AnimeAv1RemoteDataSource
+import com.example.data.scraper.AnimeProviderRegistry
+import com.example.data.scraper.ProviderEpisodeOptions
+import com.example.data.scraper.filtered
+import com.example.domain.model.AnimeProviderId
 import com.example.domain.model.AudioTrackType
 import com.example.domain.model.EpisodeSources
 import com.example.domain.model.PreparedServerEntry
@@ -28,17 +32,25 @@ import java.util.concurrent.atomic.AtomicReference
 data class EpisodeCacheKey(
     val slug: String,
     val episodeNumber: Int,
+    val providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+    val canonicalEpisodeUrl: String? = null,
 )
 
 data class PreparedAudioKey(
     val slug: String,
     val episodeNumber: Int,
     val audio: AudioTrackType,
+    val providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+    val canonicalEpisodeUrl: String? = null,
 )
 
 class ServerPrewarmEngine(
     private val remote: AnimeAv1RemoteDataSource,
     private val dao: KoriDao,
+    private val providerRegistry: AnimeProviderRegistry? = null,
+    private val sourceResolver: suspend (String, VideoSource, Float) -> PreparedServerEntry = { baseUrl, source, score ->
+        remote.resolveAndProbeSource(baseUrl, source, score)
+    },
 ) {
     private val cacheTtlMs = 25L * 60L * 1000L
     private val cooldownDurationMs = 2L * 60L * 1000L
@@ -70,8 +82,13 @@ class ServerPrewarmEngine(
     private val healthMutex = Mutex()
     private val fetchScope = CoroutineScope(SupervisorJob() + AppDispatchers.io)
 
-    fun getCachedEpisodeSources(slug: String, episodeNumber: Int): EpisodeSources? {
-        val key = EpisodeCacheKey(slug, episodeNumber)
+    fun getCachedEpisodeSources(
+        slug: String,
+        episodeNumber: Int,
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
+    ): EpisodeSources? {
+        val key = EpisodeCacheKey(slug, episodeNumber, providerId, canonicalEpisodeUrl)
         val cached = sourcesCache[key] ?: return null
         if (System.currentTimeMillis() - cached.cachedAt > cacheTtlMs) {
             sourcesCache.remove(key, cached)
@@ -80,13 +97,39 @@ class ServerPrewarmEngine(
         return cached.sources
     }
 
+    private suspend fun fetchEpisodeSources(
+        baseUrl: String,
+        slug: String,
+        episodeNumber: Int,
+        providerId: AnimeProviderId,
+        canonicalEpisodeUrl: String?,
+        bypassCache: Boolean,
+        options: ProviderEpisodeOptions,
+    ): EpisodeSources = if (providerId == AnimeProviderId.ANIMEAV1) {
+        remote.fetchEpisodeSources(
+            baseUrl = baseUrl,
+            slug = slug,
+            episodeNumber = episodeNumber,
+            bypassCache = bypassCache,
+        ).filtered(options)
+    } else {
+        val url = canonicalEpisodeUrl
+            ?: throw IllegalArgumentException("La URL canónica del episodio es obligatoria para ${providerId.key}.")
+        val registry = providerRegistry
+            ?: throw IllegalStateException("No se configuró el registro de proveedores.")
+        registry.fetchEpisodeSources(providerId, url, bypassCache, options)
+    }
+
     suspend fun getOrFetchEpisodeSources(
         baseUrl: String,
         slug: String,
         episodeNumber: Int,
         bypassCache: Boolean = false,
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
+        options: ProviderEpisodeOptions = ProviderEpisodeOptions(),
     ): EpisodeSources {
-        val key = EpisodeCacheKey(slug, episodeNumber)
+        val key = EpisodeCacheKey(slug, episodeNumber, providerId, canonicalEpisodeUrl)
         val now = System.currentTimeMillis()
 
         if (!bypassCache) {
@@ -119,11 +162,14 @@ class ServerPrewarmEngine(
                 val createdRef = java.util.concurrent.atomic.AtomicReference<Deferred<EpisodeSources>?>(null)
                 val created = fetchScope.async {
                     try {
-                        remote.fetchEpisodeSources(
+                        fetchEpisodeSources(
                             baseUrl = baseUrl,
                             slug = slug,
                             episodeNumber = episodeNumber,
+                            providerId = providerId,
+                            canonicalEpisodeUrl = canonicalEpisodeUrl,
                             bypassCache = bypassCache,
+                            options = options,
                         ).also { fetched ->
                             sourcesCache[key] = CachedSources(fetched, System.currentTimeMillis())
                             trimSourcesCache()
@@ -144,7 +190,7 @@ class ServerPrewarmEngine(
 
         immediateCached?.let { return it }
         val activeDeferred = deferred ?: return sourcesCache[key]?.sources
-            ?: remote.fetchEpisodeSources(baseUrl, slug, episodeNumber, bypassCache)
+            ?: fetchEpisodeSources(baseUrl, slug, episodeNumber, providerId, canonicalEpisodeUrl, bypassCache, options)
 
         return activeDeferred.await()
     }
@@ -154,8 +200,10 @@ class ServerPrewarmEngine(
         episodeNumber: Int,
         audio: AudioTrackType,
         preferredServer: String = "HLS",
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
     ): List<PreparedServerEntry>? {
-        val key = PreparedAudioKey(slug, episodeNumber, audio)
+        val key = PreparedAudioKey(slug, episodeNumber, audio, providerId, canonicalEpisodeUrl)
         val cached = preparedCache[key] ?: return null
         if (System.currentTimeMillis() - cached.cachedAt > cacheTtlMs) {
             preparedCache.remove(key, cached)
@@ -177,13 +225,15 @@ class ServerPrewarmEngine(
         sources: List<VideoSource>,
         preferredServer: String,
         bypassCache: Boolean = false,
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
         onProgressiveUpdate: suspend (List<PreparedServerEntry>) -> Unit,
     ): List<PreparedServerEntry> {
         if (sources.isEmpty()) return emptyList()
-        val key = PreparedAudioKey(slug, episodeNumber, audio)
+        val key = PreparedAudioKey(slug, episodeNumber, audio, providerId, canonicalEpisodeUrl)
 
         if (!bypassCache) {
-            getCachedPrepared(slug, episodeNumber, audio, preferredServer)?.let { cached ->
+            getCachedPrepared(slug, episodeNumber, audio, preferredServer, providerId, canonicalEpisodeUrl)?.let { cached ->
                 if (cached.any { it.isPlayable }) {
                     onProgressiveUpdate(cached)
                     return cached
@@ -194,7 +244,7 @@ class ServerPrewarmEngine(
         var immediateCached: List<PreparedServerEntry>? = null
         val active = preparedMutex.withLock {
             if (!bypassCache) {
-                getCachedPrepared(slug, episodeNumber, audio, preferredServer)?.let { cached ->
+                getCachedPrepared(slug, episodeNumber, audio, preferredServer, providerId, canonicalEpisodeUrl)?.let { cached ->
                     if (cached.any { it.isPlayable }) {
                         immediateCached = cached
                         return@withLock null
@@ -218,6 +268,7 @@ class ServerPrewarmEngine(
                     baseUrl = baseUrl,
                     sources = sources,
                     preferredServer = preferredServer,
+                    providerId = providerId,
                 )
             }
         }
@@ -254,6 +305,7 @@ class ServerPrewarmEngine(
         baseUrl: String,
         sources: List<VideoSource>,
         preferredServer: String,
+        providerId: AnimeProviderId,
     ): ActivePrewarm {
         val initialOrdered = ServerPriority.sortVideoSources(sources)
         val initialEntries = initialOrdered.map { src ->
@@ -324,11 +376,7 @@ class ServerPrewarmEngine(
                                     ?: ServerPriority.defaultPriorityScore(source)
                             }
                             val timedOut = withTimeoutOrNull(probeTimeoutMs) {
-                                remote.resolveAndProbeSource(
-                                    baseUrl = baseUrl,
-                                    source = source,
-                                    priorHealthScore = priorScore,
-                                )
+                                sourceResolver(baseUrl, source, priorScore)
                             }
                             val resolved = timedOut ?: PreparedServerEntry(
                                 source = source,
@@ -388,6 +436,8 @@ class ServerPrewarmEngine(
         statusCode: Int = 404,
         reason: String = "Error de reproducción",
         invalidatePlaybackInCache: Boolean = (statusCode == 404 || statusCode == 410),
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
     ) {
         val serverKey = serverKeyFor(failedSource)
         val host = ServerPriority.extractHost(failedSource.url)
@@ -411,7 +461,7 @@ class ServerPrewarmEngine(
             )
         }
 
-        val key = PreparedAudioKey(slug, episodeNumber, audio)
+        val key = PreparedAudioKey(slug, episodeNumber, audio, providerId, canonicalEpisodeUrl)
         preparedCache[key]?.let { cached ->
             val updated = cached.entries.map { entry ->
                 if (entry.source.url == failedSource.url) {
@@ -477,12 +527,14 @@ class ServerPrewarmEngine(
         activeSlug: String? = null,
         activeEpisodeNumber: Int? = null,
         cancelActiveEpisodeRemaining: Boolean = false,
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
     ) {
         val sourcesIter = inFlightSources.entries.iterator()
         while (sourcesIter.hasNext()) {
             val (key, deferred) = sourcesIter.next()
             val matchesActive = activeSlug != null && activeEpisodeNumber != null &&
-                key.slug == activeSlug && key.episodeNumber == activeEpisodeNumber
+                key.slug == activeSlug && key.episodeNumber == activeEpisodeNumber &&
+                key.providerId == providerId
             if (!matchesActive) {
                 deferred.cancel()
                 sourcesIter.remove()
@@ -492,7 +544,8 @@ class ServerPrewarmEngine(
         while (preparedIter.hasNext()) {
             val (key, active) = preparedIter.next()
             val matchesActive = activeSlug != null && activeEpisodeNumber != null &&
-                key.slug == activeSlug && key.episodeNumber == activeEpisodeNumber
+                key.slug == activeSlug && key.episodeNumber == activeEpisodeNumber &&
+                key.providerId == providerId
             if (!matchesActive || cancelActiveEpisodeRemaining) {
                 val snapshot = active.latestSnapshot.get()
                 if (cancelActiveEpisodeRemaining && snapshot.any { it.isPlayable }) {

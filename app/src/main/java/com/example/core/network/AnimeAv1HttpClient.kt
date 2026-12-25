@@ -20,6 +20,7 @@ import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
+import java.net.URI
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -154,6 +155,7 @@ class AnimeAv1HttpClient(context: Context) {
                     return cached.addresses
                 }
             }
+
             val resolved = Dns.SYSTEM.lookup(hostname)
             val safe = resolved.filter { UrlSecurity.isPublicResolvedAddress(it) }
             if (safe.isEmpty()) {
@@ -191,6 +193,19 @@ class AnimeAv1HttpClient(context: Context) {
                 }
                 chain.proceed(req)
             }
+            .addNetworkInterceptor { chain ->
+                if (!UrlSecurity.isAllowedHttpUrl(chain.request().url)) {
+                    throw IOException("Destino de redirección bloqueado por política HTTPS público.")
+                }
+                chain.proceed(chain.request())
+            }
+            .build()
+    }
+
+    private val restrictedRedirectClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -265,39 +280,70 @@ class AnimeAv1HttpClient(context: Context) {
         referer: String? = null,
         bypassCache: Boolean = false,
         userAgent: String? = null,
+        allowedRedirectHosts: Set<String>? = null,
     ): HttpFetchResult = withContext(AppDispatchers.io) {
         val safeUrl = UrlSecurity.validatePublicHttpsUrl(url)
             ?: throw ScraperException.Network("URL rechazada por política HTTPS público.")
         val safeReferer = referer?.let { UrlSecurity.validatePublicHttpsUrl(it) }
         val resolvedUserAgent = userAgent?.takeIf { it.isNotBlank() } ?: activeUserAgent
+        val normalizedAllowedHosts = allowedRedirectHosts
+            ?.mapTo(mutableSetOf()) { it.trim().lowercase() }
+        if (normalizedAllowedHosts != null) {
+            val initialHost = URI(safeUrl).host?.lowercase()
+                ?: throw ScraperException.Network("URL inicial sin host válido.")
+            if (initialHost !in normalizedAllowedHosts) {
+                throw ScraperException.Network("Host inicial fuera de los dominios permitidos.")
+            }
+        }
         var lastError: Throwable? = null
         repeat(2) { attempt ->
             val started = System.currentTimeMillis()
-            val builder = Request.Builder()
-                .url(safeUrl)
-                .header("User-Agent", resolvedUserAgent)
-                .header(
-                    "Accept",
-                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-                )
-                .header("Accept-Language", "es-ES,es;q=0.9,en-US;q=0.8,en;q=0.7")
-                .header("Upgrade-Insecure-Requests", "1")
-                .header("Sec-Fetch-Dest", "document")
-                .header("Sec-Fetch-Mode", "navigate")
-                .header("Sec-Fetch-Site", if (safeReferer != null) "same-origin" else "none")
-            if (safeReferer != null) {
-                builder.header("Referer", safeReferer)
-            }
-            if (bypassCache) {
-                builder.header("Cache-Control", "no-cache")
-            }
-
             try {
-                val call = okHttpClient.newCall(builder.build())
-                val fetchOutcome = call.awaitTextBounded(
-                    url = url,
-                    startedAtMs = started,
-                )
+                val requestForUrl: (String) -> Request = { requestUrl ->
+                    Request.Builder()
+                        .url(requestUrl)
+                        .header("User-Agent", resolvedUserAgent)
+                        .header(
+                            "Accept",
+                            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                        )
+                        .header("Accept-Language", "es-ES,es;q=0.9,en-US;q=0.8,en;q=0.7")
+                        .header("Upgrade-Insecure-Requests", "1")
+                        .header("Sec-Fetch-Dest", "document")
+                        .header("Sec-Fetch-Mode", "navigate")
+                        .header("Sec-Fetch-Site", if (safeReferer != null) "same-origin" else "none")
+                        .apply {
+                            safeReferer?.let { header("Referer", it) }
+                            if (bypassCache) header("Cache-Control", "no-cache")
+                        }
+                        .build()
+                }
+                val fetchOutcome = if (normalizedAllowedHosts != null) {
+                    fetchWithRestrictedRedirects(
+                        initialUrl = safeUrl,
+                        allowedHosts = normalizedAllowedHosts,
+                        validateUrl = { UrlSecurity.validatePublicHttpsUrl(it) },
+                    ) { nextUrl ->
+                        restrictedRedirectClient.newCall(requestForUrl(nextUrl)).awaitResponse().use { response ->
+                            if (response.code in REDIRECT_CODES) {
+                                RestrictedFetchResponse(
+                                    statusCode = response.code,
+                                    location = response.header("Location"),
+                                )
+                            } else {
+                                RestrictedFetchResponse(
+                                    statusCode = response.code,
+                                    result = response.toFetchResult(url, started),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    okHttpClient.newCall(requestForUrl(safeUrl)).awaitTextBounded(
+                        url = url,
+                        startedAtMs = started,
+                    )
+                }
                 return@withContext fetchOutcome
             } catch (e: ScraperException) {
                 throw e
@@ -330,38 +376,9 @@ class AnimeAv1HttpClient(context: Context) {
             override fun onResponse(call: Call, response: Response) {
                 response.use { resp ->
                     try {
-                        val code = resp.code
-                        val contentType = resp.header("Content-Type").orEmpty()
-                        val body = readBodyBounded(resp.body)
-                        val elapsed = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
-                        when {
-                            code == 404 || code == 410 -> throw ScraperException.NotFound(
-                                "Recurso no encontrado en $url (HTTP $code).",
-                            )
-                            code == 403 || code == 429 || looksLikeBotChallenge(code, body) -> {
-                                throw ScraperException.Blocked(
-                                    statusCode = code,
-                                    message = "Acceso bloqueado por protección anti-bot/Cloudflare (HTTP $code).",
-                                )
-                            }
-                            code == 408 || code >= 500 -> {
-                                throw IOException("El servidor respondió HTTP $code.")
-                            }
-                            !resp.isSuccessful -> {
-                                throw ScraperException.Network("Error HTTP $code al consultar $url")
-                            }
-                        }
+                        val result = resp.toFetchResult(url, startedAtMs)
                         if (cont.isActive) {
-                            cont.resume(
-                                HttpFetchResult(
-                                    url = url,
-                                    finalUrl = resp.request.url.toString(),
-                                    statusCode = code,
-                                    contentType = contentType,
-                                    body = body,
-                                    latencyMs = elapsed,
-                                ),
-                            )
+                            cont.resume(result)
                         }
                     } catch (t: Throwable) {
                         if (cont.isActive) cont.resumeWithException(t)
@@ -369,6 +386,45 @@ class AnimeAv1HttpClient(context: Context) {
                 }
             }
         })
+    }
+
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) cont.resume(response) else response.close()
+            }
+        })
+    }
+
+    private fun Response.toFetchResult(url: String, startedAtMs: Long): HttpFetchResult {
+        val code = code
+        val body = readBodyBounded(body)
+        when {
+            code == 404 || code == 410 -> throw ScraperException.NotFound(
+                "Recurso no encontrado en $url (HTTP $code).",
+            )
+            code == 403 || code == 429 || looksLikeBotChallenge(code, body) -> {
+                throw ScraperException.Blocked(
+                    statusCode = code,
+                    message = "Acceso bloqueado por protección anti-bot/Cloudflare (HTTP $code).",
+                )
+            }
+            code == 408 || code >= 500 -> throw IOException("El servidor respondió HTTP $code.")
+            !isSuccessful -> throw ScraperException.Network("Error HTTP $code al consultar $url")
+        }
+        return HttpFetchResult(
+            url = url,
+            finalUrl = request.url.toString(),
+            statusCode = code,
+            contentType = header("Content-Type").orEmpty(),
+            body = body,
+            latencyMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L),
+        )
     }
 
     suspend fun probeUrl(
@@ -478,9 +534,63 @@ class AnimeAv1HttpClient(context: Context) {
         return out.readString(charset)
     }
 
+    private companion object {
+        val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
+    }
+
     fun clearCaches() {
         runCatching { httpCache.evictAll() }
         cookieJar.clear()
         dnsCache.clear()
     }
+}
+
+internal data class RestrictedFetchResponse(
+    val statusCode: Int,
+    val location: String? = null,
+    val result: HttpFetchResult? = null,
+)
+
+internal suspend fun fetchWithRestrictedRedirects(
+    initialUrl: String,
+    allowedHosts: Set<String>,
+    validateUrl: (String) -> String?,
+    maxRedirects: Int = 5,
+    fetchOnce: suspend (String) -> RestrictedFetchResponse,
+): HttpFetchResult {
+    val normalizedHosts = allowedHosts.mapTo(mutableSetOf()) { it.lowercase() }
+    var currentUrl = validateUrl(initialUrl)
+        ?: throw ScraperException.Network("URL inicial fuera de HTTPS público.")
+
+    repeat(maxRedirects + 1) { redirectCount ->
+        val safeCurrent = validateUrl(currentUrl)
+            ?: throw ScraperException.Network("Destino de redirección fuera de HTTPS público.")
+        val currentHost = URI(safeCurrent).host?.lowercase()
+            ?: throw ScraperException.Network("URL sin host válido.")
+        if (currentHost !in normalizedHosts) {
+            throw ScraperException.Network("Host inicial o destino de redirección fuera de la allowlist.")
+        }
+
+        val response = fetchOnce(safeCurrent)
+        if (response.statusCode !in setOf(300, 301, 302, 303, 307, 308)) {
+            return response.result
+                ?: throw ScraperException.Network("Respuesta final sin contenido.")
+        }
+        if (redirectCount >= maxRedirects) {
+            throw ScraperException.Network("Se excedió el límite de redirecciones permitido.")
+        }
+        val location = response.location
+            ?: throw ScraperException.Network("Redirección sin encabezado Location.")
+        val resolved = runCatching { URI(safeCurrent).resolve(location).toString() }.getOrNull()
+            ?: throw ScraperException.Network("Destino de redirección inválido.")
+        val safeTarget = validateUrl(resolved)
+            ?: throw ScraperException.Network("Destino de redirección fuera de HTTPS público.")
+        val targetHost = URI(safeTarget).host?.lowercase()
+            ?: throw ScraperException.Network("Destino de redirección sin host válido.")
+        if (targetHost !in normalizedHosts) {
+            throw ScraperException.Network("Destino de redirección fuera de la allowlist.")
+        }
+        currentUrl = safeTarget
+    }
+    throw ScraperException.Network("No se pudo completar la cadena de redirecciones.")
 }

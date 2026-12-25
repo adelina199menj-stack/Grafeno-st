@@ -77,6 +77,8 @@ import com.example.ui.components.SubmitReportDialog
 import com.example.core.network.UrlSecurity
 import com.example.data.remote.firebase.RemoteNotificationCoordinator
 import com.example.domain.model.AnimeCategory
+import com.example.domain.model.AnimeProviderId
+import com.example.domain.model.AnimeSummary
 import com.example.domain.model.NotificationCtaType
 import com.example.ui.navigation.AdminConsoleRoute
 import com.example.ui.navigation.AdminNotificationsRoute
@@ -768,8 +770,18 @@ private fun KoriAnimeRoot(
     }
 
     fun openAnimeSafe(slug: String) {
-        val validated = AnimeDetailRoute(slug).validatedOrNull() ?: return
-        navigateSingleTopGuarded(validated, "detail_${validated.slug}")
+        val (providerId, providerSlug) = AnimeProviderId.ANIMEAV1.splitStorageKey(slug)
+        val validated = AnimeDetailRoute(providerSlug, providerId).validatedOrNull() ?: return
+        navigateSingleTopGuarded(validated, "detail_${providerId.key}_${validated.slug}")
+    }
+
+    fun openAnimeSummarySafe(anime: AnimeSummary) {
+        val validated = AnimeDetailRoute(
+            slug = anime.slug,
+            providerId = anime.providerId,
+            canonicalUrl = anime.canonicalUrl,
+        ).validatedOrNull() ?: return
+        navigateSingleTopGuarded(validated, "detail_${anime.sourceKey}")
     }
 
     fun openPlayerSafe(
@@ -778,6 +790,9 @@ private fun KoriAnimeRoot(
         animeTitle: String?,
         posterUrl: String?,
         categoryId: Int,
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalAnimeUrl: String? = null,
+        canonicalEpisodeUrl: String? = null,
     ) {
         val validated = PlayerRoute(
             slug = slug,
@@ -785,8 +800,14 @@ private fun KoriAnimeRoot(
             category = AnimeCategory.fromId(categoryId),
             previewTitle = animeTitle,
             previewPosterUrl = posterUrl,
+            providerId = providerId,
+            canonicalAnimeUrl = canonicalAnimeUrl,
+            canonicalEpisodeUrl = canonicalEpisodeUrl,
         ).validatedOrNull() ?: return
-        navigateSingleTopGuarded(validated, "player_${validated.slug}_${validated.episodeNumber}")
+        navigateSingleTopGuarded(
+            validated,
+            "player_${validated.providerId.key}_${validated.slug}_${validated.episodeNumber}",
+        )
     }
 
     fun openPublicProfileSafe(uid: String) {
@@ -998,7 +1019,8 @@ private fun KoriAnimeRoot(
                     )
                     SearchScreen(
                         viewModel = searchViewModel,
-                        onOpenAnime = ::openAnimeSafe,
+                        onOpenAnime = ::openAnimeSummarySafe,
+                        onOpenAnimeSlug = ::openAnimeSafe,
                         contentBottomPadding = dockReservedPadding,
                         contentStartPadding = railReservedStartPadding,
                         scrollToTopSignal = scrollToTopSignals[TopLevelTab.SEARCH] ?: 0,
@@ -1353,8 +1375,13 @@ private fun KoriAnimeRoot(
                         return@composable
                     }
                     val detailVm: AnimeDetailViewModel = viewModel(
-                        key = "detail_${route.slug}",
-                        factory = AnimeDetailViewModel.factory(route.slug, repository),
+                        key = "detail_${route.providerId.key}_${route.slug}",
+                        factory = AnimeDetailViewModel.factory(
+                            route.slug,
+                            repository,
+                            route.providerId,
+                            route.canonicalUrl,
+                        ),
                     )
                     AnimeDetailScreen(
                         viewModel = detailVm,
@@ -1366,6 +1393,11 @@ private fun KoriAnimeRoot(
                                 animeTitle = detail.title,
                                 posterUrl = detail.posterUrl,
                                 categoryId = detail.categoryId,
+                                providerId = detail.providerId,
+                                canonicalAnimeUrl = detail.canonicalUrl,
+                                canonicalEpisodeUrl = detail.episodes
+                                    .firstOrNull { it.number == epNum }
+                                    ?.canonicalUrl,
                             )
                         },
                     )
@@ -1380,7 +1412,7 @@ private fun KoriAnimeRoot(
                         return@composable
                     }
                     val playerVm: PlayerViewModel = viewModel(
-                        key = "player_${route.slug}_${route.episodeNumber}",
+                        key = "player_${route.providerId.key}_${route.slug}_${route.episodeNumber}",
                         factory = PlayerViewModel.factory(
                             slug = route.slug,
                             episodeNumber = route.episodeNumber,
@@ -1388,6 +1420,9 @@ private fun KoriAnimeRoot(
                             previewPosterUrl = route.previewPosterUrl,
                             initialCategoryId = route.category.categoryId,
                             repository = repository,
+                            providerId = route.providerId,
+                            canonicalAnimeUrl = route.canonicalAnimeUrl,
+                            canonicalEpisodeUrl = route.canonicalEpisodeUrl,
                         ),
                     )
                     val playerState by playerVm.uiState.collectAsStateWithLifecycle()

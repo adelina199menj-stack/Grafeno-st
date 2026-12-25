@@ -4,6 +4,7 @@ import android.util.Base64
 import com.example.core.network.UrlSecurity
 import com.example.domain.model.AnimeCategory
 import com.example.domain.model.AnimeDetail
+import com.example.domain.model.AnimeProviderId
 import com.example.domain.model.AnimeStatusFilter
 import com.example.domain.model.AnimeSummary
 import com.example.domain.model.AudioTrackType
@@ -121,7 +122,13 @@ object NuxtHtmlParser {
             items = rawItems.distinctBy { it.slug },
             filterQuery = filterQuery,
             preserveServerOrder = parsedFromStructuredPayload,
-        )
+        ).map { item ->
+            val safeBase = UrlSecurity.normalizePublicBaseUrl(baseUrl) ?: UrlSecurity.DEFAULT_BASE_URL
+            item.copy(
+                providerId = AnimeProviderId.ANIMEAV1,
+                canonicalUrl = item.canonicalUrl ?: "$safeBase/media/${item.slug}",
+            )
+        }
 
         return CatalogPage(
             items = verifiedItems,
@@ -172,6 +179,7 @@ object NuxtHtmlParser {
         baseUrl: String = "https://animeav1.com",
     ): AnimeDetail {
         val cleanFallbackSlug = sanitizeSlug(fallbackSlug)
+        val safeBase = UrlSecurity.normalizePublicBaseUrl(baseUrl) ?: UrlSecurity.DEFAULT_BASE_URL
         val episodesArray = extractBalancedArrayAfterToken(html, "episodes:")
             ?: extractBalancedArrayAfterToken(html, "\"episodes\":")
         val episodes = if (episodesArray != null) {
@@ -239,7 +247,10 @@ object NuxtHtmlParser {
             val resolvedThumb = ep.thumbnailUrl
                 ?: htmlEpisodeThumbs[ep.number]
                 ?: defaultScreenshotBase?.let { "$it/${ep.number}.jpg" }
-            ep.copy(thumbnailUrl = resolvedThumb)
+            ep.copy(
+                thumbnailUrl = resolvedThumb,
+                canonicalUrl = ep.canonicalUrl ?: "$safeBase/media/$resolvedSlug/${ep.number}",
+            )
         }
 
         return AnimeDetail(
@@ -257,6 +268,8 @@ object NuxtHtmlParser {
             status = status,
             genres = genres,
             episodes = enrichedEpisodes,
+            providerId = AnimeProviderId.ANIMEAV1,
+            canonicalUrl = "$safeBase/media/$resolvedSlug",
         )
     }
 

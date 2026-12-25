@@ -8,6 +8,7 @@ import com.example.data.local.SavedAnimeEntity
 import com.example.data.local.SearchHistoryEntity
 import com.example.data.repository.AnimeRepository
 import com.example.domain.model.AnimeCategory
+import com.example.domain.model.AnimeProviderId
 import com.example.domain.model.AnimeGenreFilter
 import com.example.domain.model.AnimeStatusFilter
 import com.example.domain.model.AnimeSummary
@@ -29,6 +30,7 @@ import kotlinx.coroutines.launch
 
 data class SearchUiState(
     val filter: CatalogFilterQuery = CatalogFilterQuery(),
+    val providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
     val isFiltersExpanded: Boolean = true,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
@@ -72,13 +74,36 @@ class SearchViewModel(
         _uiState.update { it.copy(isFiltersExpanded = !it.isFiltersExpanded) }
     }
 
+    fun selectProvider(providerId: AnimeProviderId) {
+        if (_uiState.value.providerId == providerId) return
+        debounceJob?.cancel()
+        searchJob?.cancel()
+        _uiState.update {
+            val filter = providerId.catalogFilterCapabilities.normalize(it.filter)
+            it.copy(
+                providerId = providerId,
+                filter = filter,
+                isLoading = false,
+                isLoadingMore = false,
+                results = emptyList(),
+                pagination = PaginationInfo(1, 20, 1, 0),
+                errorMessage = null,
+                hasExecutedSearch = false,
+            )
+        }
+        if (!providerId.supportsCatalog && _uiState.value.filter.query.isBlank()) return
+        executeSearch(reset = true, recordHistory = false)
+    }
+
     fun updateQuery(newQuery: String) {
         _uiState.update { state ->
             val shouldCollapseFilters = state.isFiltersExpanded &&
                 newQuery.isNotEmpty() &&
                 newQuery.length > state.filter.query.length
             state.copy(
-                filter = state.filter.copy(query = newQuery, page = 1),
+                filter = state.providerId.catalogFilterCapabilities.normalize(
+                    state.filter.copy(query = newQuery, page = 1),
+                ),
                 isFiltersExpanded = if (shouldCollapseFilters) false else state.isFiltersExpanded,
                 errorMessage = null,
             )
@@ -111,7 +136,11 @@ class SearchViewModel(
         debounceJob?.cancel()
         if (queryOverride != null) {
             _uiState.update { state ->
-                state.copy(filter = state.filter.copy(query = queryOverride, page = 1))
+                state.copy(
+                    filter = state.providerId.catalogFilterCapabilities.normalize(
+                        state.filter.copy(query = queryOverride, page = 1),
+                    ),
+                )
             }
         }
         val currentFilter = _uiState.value.filter
@@ -123,30 +152,39 @@ class SearchViewModel(
     }
 
     fun selectCategory(category: AnimeCategory) {
+        if (!_uiState.value.providerId.catalogFilterCapabilities.supportsCategory) return
         val current = _uiState.value.filter
         if (current.category == category) return
         applyFilterAndSearch(current.copy(category = category, page = 1), recordHistory = true)
     }
 
     fun selectGenre(genre: AnimeGenreFilter) {
+        val state = _uiState.value
+        val capabilities = state.providerId.catalogFilterCapabilities
+        if (!capabilities.supportsGenre ||
+            (state.filter.query.isNotBlank() && !capabilities.supportsGenreWithSearch)
+        ) return
         val current = _uiState.value.filter
         if (current.genre == genre) return
         applyFilterAndSearch(current.copy(genre = genre, page = 1), recordHistory = true)
     }
 
     fun selectYear(year: Int?) {
+        if (!_uiState.value.providerId.catalogFilterCapabilities.supportsYear) return
         val current = _uiState.value.filter
         if (current.year == year) return
         applyFilterAndSearch(current.copy(year = year, page = 1), recordHistory = true)
     }
 
     fun selectStatus(status: AnimeStatusFilter) {
+        if (!_uiState.value.providerId.catalogFilterCapabilities.supportsStatus) return
         val current = _uiState.value.filter
         if (current.status == status) return
         applyFilterAndSearch(current.copy(status = status, page = 1), recordHistory = true)
     }
 
     fun selectSortOrder(sortOrder: CatalogSortOrder) {
+        if (!_uiState.value.providerId.catalogFilterCapabilities.supportsSortOrder) return
         val current = _uiState.value.filter
         if (current.sortOrder == sortOrder) return
         applyFilterAndSearch(current.copy(sortOrder = sortOrder, page = 1), recordHistory = true)
@@ -221,6 +259,7 @@ class SearchViewModel(
     fun loadNextPage() {
         val current = _uiState.value
         if (current.isLoading || current.isLoadingMore) return
+        if (!current.providerId.catalogFilterCapabilities.supportsPage(current.filter.query)) return
         if (current.pagination.currentPage >= current.pagination.totalPages) return
         executeSearch(reset = false, bypassCache = false, recordHistory = false)
     }
@@ -231,14 +270,18 @@ class SearchViewModel(
         collapseFilters: Boolean = false,
     ) {
         debounceJob?.cancel()
+        val providerId = _uiState.value.providerId
+        val normalizedFilter = providerId.catalogFilterCapabilities.normalize(nextFilter)
         _uiState.update {
             it.copy(
-                filter = nextFilter,
+                filter = normalizedFilter,
                 isFiltersExpanded = if (collapseFilters) false else it.isFiltersExpanded,
                 errorMessage = null,
             )
         }
-        if (!nextFilter.hasAnyFilterOrQuery) {
+        if (!normalizedFilter.hasAnyFilterOrQuery ||
+            (!providerId.supportsCatalog && normalizedFilter.query.isBlank())
+        ) {
             searchJob?.cancel()
             _uiState.update {
                 it.copy(
@@ -266,11 +309,12 @@ class SearchViewModel(
         }
 
         val current = _uiState.value
+        if (!current.providerId.catalogFilterCapabilities.supportsPage(current.filter.query) && !reset) return
         val targetPage = if (reset) 1 else current.pagination.currentPage + 1
-        val requestFilter = current.filter.copy(
+        val requestFilter = current.providerId.catalogFilterCapabilities.normalize(current.filter.copy(
             query = current.filter.query.trim(),
             page = targetPage,
-        )
+        ))
 
         searchJob = viewModelScope.launch {
             _uiState.update {
@@ -283,18 +327,19 @@ class SearchViewModel(
             }
             try {
                 val page = repository.fetchCatalog(
+                    providerId = current.providerId,
                     filter = requestFilter,
                     bypassCache = bypassCache,
                 )
                 // Guard against stale responses if user mutated filters concurrently
                 val activeNow = _uiState.value.filter.copy(query = _uiState.value.filter.query.trim(), page = targetPage)
-                if (activeNow != requestFilter) return@launch
+                if (activeNow != requestFilter || _uiState.value.providerId != current.providerId) return@launch
 
                 _uiState.update { state ->
                     val merged = if (reset) {
                         page.items
                     } else {
-                        (state.results + page.items).distinctBy { it.slug }
+                        (state.results + page.items).distinctBy { it.sourceKey }
                     }
                     state.copy(
                         filter = state.filter.copy(page = page.pagination.currentPage),
@@ -313,6 +358,7 @@ class SearchViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (err: Throwable) {
+                if (_uiState.value.providerId != current.providerId) return@launch
                 _uiState.update {
                     it.copy(
                         isLoading = false,

@@ -76,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -91,6 +92,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.SearchHistoryEntity
 import com.example.domain.model.AnimeCategory
 import com.example.domain.model.AnimeGenreFilter
+import com.example.domain.model.AnimeProviderId
+import com.example.domain.model.AnimeSummary
 import com.example.domain.model.AnimeStatusFilter
 import com.example.domain.model.CatalogSortOrder
 import com.example.domain.model.CatalogYearOptions
@@ -115,7 +118,8 @@ private enum class SearchPickerSheet {
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel,
-    onOpenAnime: (String) -> Unit,
+    onOpenAnime: (AnimeSummary) -> Unit,
+    onOpenAnimeSlug: (String) -> Unit,
     contentBottomPadding: Dp,
     modifier: Modifier = Modifier,
     contentStartPadding: Dp = 0.dp,
@@ -140,7 +144,7 @@ fun SearchScreen(
     var showDirectLinkDialog by remember { mutableStateOf(false) }
     var floatingHeaderHeightPx by remember { mutableIntStateOf(0) }
 
-    val fallbackHeaderTop = statusBarTop + 74.dp + if (state.isFiltersExpanded) 244.dp else 0.dp
+    val fallbackHeaderTop = statusBarTop + 126.dp + if (state.isFiltersExpanded) 244.dp else 0.dp
     val contentTopPadding = if (floatingHeaderHeightPx > 0) {
         with(density) { floatingHeaderHeightPx.toDp() }
     } else {
@@ -175,6 +179,7 @@ fun SearchScreen(
                 SearchZeroStateContent(
                     listState = zeroListState,
                     history = history,
+                    providerId = state.providerId,
                     activeGlobalEvents = activeGlobalEvents,
                     isSignedIn = isSignedIn,
                     onEventCtaClick = onEventCtaClick,
@@ -244,6 +249,51 @@ fun SearchScreen(
                 )
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AnimeProviderId.entries.forEach { provider ->
+                    val selected = state.providerId == provider
+                    val label = when (provider) {
+                        AnimeProviderId.ANIMEAV1 -> "AnimeAV1"
+                        AnimeProviderId.JKANIME -> "JKAnime"
+                        AnimeProviderId.TIOANIME -> "TioAnime"
+                        AnimeProviderId.MONOSCHINOS -> "MonosChinos"
+                        AnimeProviderId.HENTAILA -> "HentaiLA"
+                    }
+                    Surface(
+                        shape = tokens.shapes.pill,
+                        color = if (selected) preset.primaryAccent else preset.glassSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) preset.primaryAccent else preset.glassBorder,
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .clip(tokens.shapes.pill)
+                            .clickable { viewModel.selectProvider(provider) }
+                            .testTag("search_provider_${provider.key}"),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) preset.onPrimaryAccent else KoriPalette.TextPrimary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+
             // Collapsible Compact 5-Filter Panel (Tipo, Estado, Género, Año, Ordenar por)
             AnimatedVisibility(
                 visible = state.isFiltersExpanded,
@@ -305,11 +355,13 @@ fun SearchScreen(
                             TypeDropdownSelector(
                                 selected = state.filter.category,
                                 onSelect = viewModel::selectCategory,
+                                enabled = state.providerId.catalogFilterCapabilities.supportsCategory,
                                 modifier = Modifier.weight(1f),
                             )
                             StatusDropdownSelector(
                                 selected = state.filter.status,
                                 onSelect = viewModel::selectStatus,
+                                enabled = state.providerId.catalogFilterCapabilities.supportsStatus,
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -325,6 +377,9 @@ fun SearchScreen(
                                 isActive = state.filter.genre != AnimeGenreFilter.ALL,
                                 leadingIcon = Icons.Rounded.AutoAwesome,
                                 onClick = { activePickerSheet = SearchPickerSheet.GENRE },
+                                enabled = state.providerId.catalogFilterCapabilities.supportsGenre &&
+                                    (state.filter.query.isBlank() ||
+                                        state.providerId.catalogFilterCapabilities.supportsGenreWithSearch),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("filter_trigger_genre"),
@@ -335,6 +390,7 @@ fun SearchScreen(
                                 isActive = state.filter.year != null,
                                 leadingIcon = Icons.Rounded.CalendarMonth,
                                 onClick = { activePickerSheet = SearchPickerSheet.YEAR },
+                                enabled = state.providerId.catalogFilterCapabilities.supportsYear,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("filter_trigger_year"),
@@ -345,6 +401,7 @@ fun SearchScreen(
                         SortOrderDropdownSelector(
                             selected = state.filter.sortOrder,
                             onSelect = viewModel::selectSortOrder,
+                            enabled = state.providerId.catalogFilterCapabilities.supportsSortOrder,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -595,7 +652,7 @@ fun SearchScreen(
             onDismiss = { showDirectLinkDialog = false },
             onNavigateSlug = { slug ->
                 showDirectLinkDialog = false
-                onOpenAnime(slug)
+                onOpenAnimeSlug(slug)
             },
         )
     }
@@ -605,6 +662,7 @@ fun SearchScreen(
 private fun TypeDropdownSelector(
     selected: AnimeCategory,
     onSelect: (AnimeCategory) -> Unit,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -615,6 +673,7 @@ private fun TypeDropdownSelector(
             isActive = selected != AnimeCategory.ALL,
             leadingIcon = Icons.Rounded.Category,
             onClick = { expanded = true },
+            enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("filter_trigger_type"),
@@ -645,6 +704,7 @@ private fun TypeDropdownSelector(
 private fun StatusDropdownSelector(
     selected: AnimeStatusFilter,
     onSelect: (AnimeStatusFilter) -> Unit,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -655,6 +715,7 @@ private fun StatusDropdownSelector(
             isActive = selected != AnimeStatusFilter.ALL,
             leadingIcon = Icons.Rounded.RadioButtonChecked,
             onClick = { expanded = true },
+            enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("filter_trigger_status"),
@@ -685,6 +746,7 @@ private fun StatusDropdownSelector(
 private fun SortOrderDropdownSelector(
     selected: CatalogSortOrder,
     onSelect: (CatalogSortOrder) -> Unit,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -695,6 +757,7 @@ private fun SortOrderDropdownSelector(
             isActive = selected != CatalogSortOrder.DEFAULT,
             leadingIcon = Icons.AutoMirrored.Rounded.Sort,
             onClick = { expanded = true },
+            enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("filter_trigger_sort"),
@@ -723,6 +786,7 @@ private fun FilterDropdownTrigger(
     isActive: Boolean,
     leadingIcon: ImageVector,
     onClick: () -> Unit,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val preset = LocalArcticTheme.current
@@ -739,7 +803,8 @@ private fun FilterDropdownTrigger(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(triggerShape)
-            .clickable(onClick = onClick),
+            .alpha(if (enabled) 1f else 0.5f)
+            .clickable(enabled = enabled, onClick = onClick),
         shape = triggerShape,
         color = when {
             isActive -> preset.activePillBg
@@ -841,6 +906,7 @@ private fun RemovableFilterPill(
 private fun SearchZeroStateContent(
     listState: androidx.compose.foundation.lazy.LazyListState,
     history: List<SearchHistoryEntity>,
+    providerId: AnimeProviderId,
     activeGlobalEvents: List<com.example.domain.model.GlobalEventAnnouncement> = emptyList(),
     isSignedIn: Boolean = true,
     onEventCtaClick: ((com.example.domain.model.GlobalEventAnnouncement) -> Unit)? = null,
@@ -891,31 +957,39 @@ private fun SearchZeroStateContent(
                     QuickSearchPresetChip(
                         label = "Populares",
                         icon = Icons.Rounded.LocalFireDepartment,
+                        enabled = providerId.catalogFilterCapabilities.supportsSortOrder,
                         onClick = { onQuickPreset(AnimeCategory.ALL, AnimeStatusFilter.ALL, CatalogSortOrder.POPULAR) },
                     )
                     QuickSearchPresetChip(
                         label = "Mejor puntuación",
                         icon = Icons.Rounded.Star,
+                        enabled = providerId.catalogFilterCapabilities.supportsSortOrder,
                         onClick = { onQuickPreset(AnimeCategory.ALL, AnimeStatusFilter.ALL, CatalogSortOrder.SCORE) },
                     )
                     QuickSearchPresetChip(
                         label = "Últimos estrenos",
                         icon = Icons.Rounded.AutoAwesome,
+                        enabled = providerId.catalogFilterCapabilities.supportsSortOrder,
                         onClick = { onQuickPreset(AnimeCategory.ALL, AnimeStatusFilter.ALL, CatalogSortOrder.LATEST_RELEASES) },
                     )
                     QuickSearchPresetChip(
                         label = "Películas",
                         icon = Icons.Rounded.Movie,
+                        enabled = providerId.catalogFilterCapabilities.supportsCategory &&
+                            providerId.catalogFilterCapabilities.supportsSortOrder,
                         onClick = { onQuickPreset(AnimeCategory.MOVIE, AnimeStatusFilter.ALL, CatalogSortOrder.POPULAR) },
                     )
                     QuickSearchPresetChip(
                         label = "En emisión",
                         icon = Icons.Rounded.RadioButtonChecked,
+                        enabled = providerId.catalogFilterCapabilities.supportsStatus &&
+                            providerId.catalogFilterCapabilities.supportsSortOrder,
                         onClick = { onQuickPreset(AnimeCategory.ALL, AnimeStatusFilter.ONGOING, CatalogSortOrder.POPULAR) },
                     )
                     QuickSearchPresetChip(
                         label = "Enlace HTTPS",
                         icon = Icons.Rounded.Link,
+                        enabled = true,
                         onClick = onOpenDirectLink,
                     )
                 }
@@ -1016,6 +1090,7 @@ private fun SearchZeroStateContent(
 private fun QuickSearchPresetChip(
     label: String,
     icon: ImageVector,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val preset = LocalArcticTheme.current
@@ -1035,7 +1110,8 @@ private fun QuickSearchPresetChip(
         modifier = Modifier
             .heightIn(min = 48.dp)
             .clip(chipShape)
-            .clickable(onClick = onClick),
+            .alpha(if (enabled) 1f else 0.5f)
+            .clickable(enabled = enabled, onClick = onClick),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1067,7 +1143,7 @@ private fun SearchResultsGrid(
     onRefresh: () -> Unit,
     onClearFilters: () -> Unit,
     onOpenLink: () -> Unit,
-    onOpenAnime: (String) -> Unit,
+    onOpenAnime: (AnimeSummary) -> Unit,
     onLoadNextPage: () -> Unit,
 ) {
     val preset = LocalArcticTheme.current
@@ -1198,11 +1274,11 @@ private fun SearchResultsGrid(
                 }
             }
         } else {
-            items(state.results, key = { "search_${it.slug}" }) { anime ->
+            items(state.results, key = { "search_${it.sourceKey}" }) { anime ->
                 MinimalPosterCard(
                     anime = anime,
-                    watchStatus = savedBySlug[anime.slug]?.let { WatchStatus.fromName(it.watchStatus) },
-                    onClick = { onOpenAnime(anime.slug) },
+                    watchStatus = savedBySlug[anime.sourceKey]?.let { WatchStatus.fromName(it.watchStatus) },
+                    onClick = { onOpenAnime(anime) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

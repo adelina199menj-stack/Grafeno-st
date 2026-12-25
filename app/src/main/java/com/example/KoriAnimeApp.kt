@@ -22,6 +22,12 @@ import com.example.data.remote.firebase.FirestoreSyncRepository
 import com.example.data.remote.firebase.ModerationReportsRepository
 import com.example.data.repository.AnimeRepository
 import com.example.data.scraper.AnimeAv1RemoteDataSource
+import com.example.data.scraper.AnimeAv1ProviderAdapter
+import com.example.data.scraper.AnimeProviderRegistry
+import com.example.data.scraper.HentaiLaProviderAdapter
+import com.example.data.scraper.JkAnimeProviderAdapter
+import com.example.data.scraper.MonosChinosProviderAdapter
+import com.example.data.scraper.TioAnimeProviderAdapter
 import com.example.core.device.DevicePerformance
 import com.example.ui.auth.authStateFlow
 import com.example.ui.components.AppNotificationHub
@@ -35,6 +41,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -47,6 +54,18 @@ class AppContainer(application: Application) {
     val notificationHub = AppNotificationHub(scope = appScope)
     val httpClient = AnimeAv1HttpClient(application)
     private val remoteDataSource = AnimeAv1RemoteDataSource(httpClient)
+    val preferencesRepository = UserPreferencesRepository(application)
+    private val providerRegistry = AnimeProviderRegistry(
+        listOf(
+            AnimeAv1ProviderAdapter(remoteDataSource) {
+                preferencesRepository.settingsFlow.first().baseUrl
+            },
+            JkAnimeProviderAdapter(httpClient),
+            TioAnimeProviderAdapter(httpClient),
+            MonosChinosProviderAdapter(httpClient),
+            HentaiLaProviderAdapter(httpClient),
+        ),
+    )
     private val database = Room.databaseBuilder(
         application,
         KoriDatabase::class.java,
@@ -58,9 +77,8 @@ class AppContainer(application: Application) {
             KoriDatabase.MIGRATION_3_4,
         )
         .build()
-    private val prewarmEngine = ServerPrewarmEngine(remoteDataSource, database.koriDao())
+    private val prewarmEngine = ServerPrewarmEngine(remoteDataSource, database.koriDao(), providerRegistry)
     val videoPreloadManager = VideoPreloadManager(application, httpClient)
-    val preferencesRepository = UserPreferencesRepository(application)
     private val firestoreDbOrNull: FirebaseFirestore? = if (isFirebaseAvailable) {
         runCatching {
             FirebaseFirestore.getInstance(
@@ -110,6 +128,7 @@ class AppContainer(application: Application) {
         context = application,
         httpClient = httpClient,
         remote = remoteDataSource,
+        providerRegistry = providerRegistry,
         dao = database.koriDao(),
         preferences = preferencesRepository,
         prewarmEngine = prewarmEngine,

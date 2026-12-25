@@ -14,6 +14,7 @@ import com.example.data.player.ServerPrewarmEngine
 import com.example.data.scraper.AnimeAv1RemoteDataSource
 import com.example.data.scraper.NuxtHtmlParser
 import com.example.domain.model.AudioTrackType
+import com.example.domain.model.AnimeProviderId
 import com.example.domain.model.PreparedServerEntry
 import com.example.domain.model.ResolvedPlayback
 import com.example.domain.model.ServerHealthState
@@ -182,6 +183,87 @@ class ServerFailoverAndTrackingTest {
 
         dao.clearServerHealth()
         assertTrue(dao.getAllServerHealth().isEmpty())
+    }
+
+    @Test
+    fun `prepared cache keys isolate canonical episodes and provider failures`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = ServerPrewarmEngine(
+            remote = AnimeAv1RemoteDataSource(AnimeAv1HttpClient(context)),
+            dao = dao,
+            sourceResolver = { _, source, score ->
+                PreparedServerEntry(
+                    source = source,
+                    playback = ResolvedPlayback.WebEmbed(source.url, emptyMap(), source),
+                    healthState = ServerHealthState.EMBED_READY,
+                    healthScore = score,
+                )
+            },
+        )
+        val canonicalByProvider = AnimeProviderId.entries.associateWith { provider ->
+            "${provider.baseUrl}/episodes/cache-identity"
+        }
+        val sourceByProvider = AnimeProviderId.entries.associateWith { provider ->
+            VideoSource(
+                server = "Fixture ${provider.key}",
+                url = "https://embed.example/${provider.key}",
+                audioType = AudioTrackType.SUB,
+            )
+        }
+
+        AnimeProviderId.entries.forEach { provider ->
+            engine.prepareServersParallel(
+                baseUrl = provider.baseUrl,
+                slug = "same-slug",
+                episodeNumber = 1,
+                audio = AudioTrackType.SUB,
+                sources = listOf(checkNotNull(sourceByProvider[provider])),
+                preferredServer = "HLS",
+                providerId = provider,
+                canonicalEpisodeUrl = checkNotNull(canonicalByProvider[provider]),
+                onProgressiveUpdate = {},
+            )
+        }
+
+        val sameProviderDifferentEpisodeUrl = "https://tioanime.com/ver/same-slug-2"
+        assertNull(
+            engine.getCachedPrepared(
+                slug = "same-slug",
+                episodeNumber = 1,
+                audio = AudioTrackType.SUB,
+                providerId = AnimeProviderId.TIOANIME,
+                canonicalEpisodeUrl = sameProviderDifferentEpisodeUrl,
+            ),
+        )
+
+        AnimeProviderId.entries.filter { it != AnimeProviderId.ANIMEAV1 }.forEach { provider ->
+            engine.reportPlaybackFailure(
+                slug = "same-slug",
+                episodeNumber = 1,
+                audio = AudioTrackType.SUB,
+                failedSource = checkNotNull(sourceByProvider[provider]),
+                statusCode = 404,
+                invalidatePlaybackInCache = true,
+                providerId = provider,
+                canonicalEpisodeUrl = checkNotNull(canonicalByProvider[provider]),
+            )
+            val failedProviderEntry = engine.getCachedPrepared(
+                slug = "same-slug",
+                episodeNumber = 1,
+                audio = AudioTrackType.SUB,
+                providerId = provider,
+                canonicalEpisodeUrl = checkNotNull(canonicalByProvider[provider]),
+            )?.single()
+            assertNull(failedProviderEntry?.playback)
+            val animeAv1Entry = engine.getCachedPrepared(
+                slug = "same-slug",
+                episodeNumber = 1,
+                audio = AudioTrackType.SUB,
+                providerId = AnimeProviderId.ANIMEAV1,
+                canonicalEpisodeUrl = checkNotNull(canonicalByProvider[AnimeProviderId.ANIMEAV1]),
+            )?.single()
+            assertNotNull(animeAv1Entry?.playback)
+        }
     }
 
     @Test

@@ -8,6 +8,7 @@ import com.example.core.network.UrlSecurity
 import com.example.domain.model.AnimeCategory
 import com.example.domain.model.AnimeDetail
 import com.example.domain.model.AnimeGenreFilter
+import com.example.domain.model.AnimeProviderId
 import com.example.domain.model.AnimeStatusFilter
 import com.example.domain.model.CatalogFilterQuery
 import com.example.domain.model.CatalogPage
@@ -20,6 +21,7 @@ import com.example.domain.model.VideoSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.net.URI
 
 class AnimeAv1RemoteDataSource(
     private val httpClient: AnimeAv1HttpClient,
@@ -29,6 +31,11 @@ class AnimeAv1RemoteDataSource(
 
     private val catalogCache = ConcurrentHashMap<String, CachedCatalog>()
     private val detailCache = ConcurrentHashMap<String, CachedDetail>()
+
+    private fun allowedPageRedirectHosts(baseUrl: String): Set<String> =
+        AnimeProviderId.ANIMEAV1.domains + listOfNotNull(
+            runCatching { URI(baseUrl).host?.lowercase() }.getOrNull(),
+        )
 
     fun getCachedAnimeDetail(slug: String, baseUrl: String? = null): AnimeDetail? {
         val cleanSlug = UrlSecurity.sanitizeSlug(slug) ?: return null
@@ -72,6 +79,7 @@ class AnimeAv1RemoteDataSource(
             url = url,
             referer = "$cleanBase/catalogo",
             bypassCache = bypassCache,
+            allowedRedirectHosts = allowedPageRedirectHosts(cleanBase),
         )
         val parsed = withContext(AppDispatchers.compute) {
             NuxtHtmlParser.parseCatalogResults(
@@ -184,6 +192,7 @@ class AnimeAv1RemoteDataSource(
             url = url,
             referer = "$cleanBase/catalogo",
             bypassCache = bypassCache,
+            allowedRedirectHosts = allowedPageRedirectHosts(cleanBase),
         )
         val parsed = withContext(AppDispatchers.compute) {
             NuxtHtmlParser.parseAnimeDetail(result.body, cleanSlug, cleanBase)
@@ -217,6 +226,7 @@ class AnimeAv1RemoteDataSource(
                 url = primaryUrl,
                 referer = "$cleanBase/media/$cleanSlug",
                 bypassCache = bypassCache,
+                allowedRedirectHosts = allowedPageRedirectHosts(cleanBase),
             )
             val parsed = withContext(AppDispatchers.compute) {
                 NuxtHtmlParser.parseEpisodeSources(result.body)
@@ -229,6 +239,7 @@ class AnimeAv1RemoteDataSource(
                     url = "$cleanBase/media/$cleanSlug",
                     referer = "$cleanBase/catalogo",
                     bypassCache = bypassCache,
+                    allowedRedirectHosts = allowedPageRedirectHosts(cleanBase),
                 )
                 withContext(AppDispatchers.compute) {
                     NuxtHtmlParser.parseEpisodeSources(rootRes.body)
@@ -246,6 +257,7 @@ class AnimeAv1RemoteDataSource(
                         url = "$cleanBase/media/$cleanSlug/0",
                         referer = "$cleanBase/media/$cleanSlug",
                         bypassCache = bypassCache,
+                        allowedRedirectHosts = allowedPageRedirectHosts(cleanBase),
                     )
                     withContext(AppDispatchers.compute) {
                         NuxtHtmlParser.parseEpisodeSources(zeroRes.body)
@@ -266,6 +278,7 @@ class AnimeAv1RemoteDataSource(
                 url = "$cleanBase/media/$cleanSlug",
                 referer = "$cleanBase/catalogo",
                 bypassCache = bypassCache,
+                allowedRedirectHosts = allowedPageRedirectHosts(cleanBase),
             )
         } catch (ce: CancellationException) {
             throw ce

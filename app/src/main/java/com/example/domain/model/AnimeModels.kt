@@ -1,6 +1,120 @@
 package com.example.domain.model
 
 import androidx.annotation.Keep
+import kotlinx.serialization.Serializable
+
+@Keep
+@Serializable
+enum class AnimeProviderId(
+    val key: String,
+    val baseUrl: String,
+    val domains: Set<String>,
+    val supportsCatalog: Boolean = true,
+) {
+    ANIMEAV1("animeav1", "https://animeav1.com", setOf("animeav1.com")),
+    JKANIME("jkanime", "https://jkanime.net", setOf("jkanime.net")),
+    TIOANIME("tioanime", "https://tioanime.com", setOf("tioanime.com")),
+    MONOSCHINOS(
+        "monoschinos",
+        "https://monoschinos.st",
+        setOf("monoschinos.st", "www.monoschinos.st", "monoschinos2.com"),
+    ),
+    HENTAILA("hentaila", "https://hentaila.com", setOf("hentaila.com"), supportsCatalog = false);
+
+    fun acceptsHost(host: String): Boolean = domains.any { host.equals(it, ignoreCase = true) }
+
+    val catalogFilterCapabilities: CatalogFilterCapabilities
+        get() = when (this) {
+            ANIMEAV1 -> CatalogFilterCapabilities(
+                supportsCatalogPage = true,
+                supportsSearchPage = true,
+                supportsGenre = true,
+                supportsGenreWithSearch = true,
+                supportsCategory = true,
+                supportsYear = true,
+                supportsStatus = true,
+                supportsSortOrder = true,
+            )
+            JKANIME, TIOANIME, MONOSCHINOS -> CatalogFilterCapabilities(
+                supportsCatalogPage = true,
+                supportsSearchPage = false,
+                supportsGenre = true,
+            )
+            HENTAILA -> CatalogFilterCapabilities(
+                supportsCatalogPage = false,
+                supportsSearchPage = false,
+                supportsGenre = false,
+            )
+        }
+
+    fun storageKey(slug: String): String {
+        val collidesWithLegacyEncoding = entries.any {
+            it != ANIMEAV1 && slug.startsWith("${it.key}--")
+        }
+        return if (this == ANIMEAV1 && !collidesWithLegacyEncoding && !slug.startsWith("v2|")) {
+            slug
+        } else {
+            "v2|$key|${slug.length}|$slug"
+        }
+    }
+
+    fun splitStorageKey(value: String): Pair<AnimeProviderId, String> {
+        if (value.startsWith("v2|")) {
+            val providerEnd = value.indexOf('|', startIndex = 3)
+            val lengthEnd = value.indexOf('|', startIndex = providerEnd + 1)
+            if (providerEnd > 3 && lengthEnd > providerEnd) {
+                val provider = fromKey(value.substring(3, providerEnd))
+                val slug = value.substring(lengthEnd + 1)
+                val expectedLength = value.substring(providerEnd + 1, lengthEnd).toIntOrNull()
+                if (provider != null && expectedLength == slug.length) return provider to slug
+            }
+            return ANIMEAV1 to value
+        }
+        val provider = entries.firstOrNull { it != ANIMEAV1 && value.startsWith("${it.key}--") }
+            ?: return ANIMEAV1 to value
+        return provider to value.removePrefix("${provider.key}--")
+    }
+
+    companion object {
+        fun fromKey(raw: String?): AnimeProviderId? =
+            entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) }
+
+        fun fromUrl(raw: String?): AnimeProviderId? {
+            val host = runCatching { java.net.URI(raw).host?.lowercase() }.getOrNull() ?: return null
+            return entries.firstOrNull { it.acceptsHost(host) }
+        }
+    }
+}
+
+data class CatalogFilterCapabilities(
+    val supportsCatalogPage: Boolean,
+    val supportsSearchPage: Boolean,
+    val supportsGenre: Boolean,
+    val supportsGenreWithSearch: Boolean = false,
+    val supportsCategory: Boolean = false,
+    val supportsYear: Boolean = false,
+    val supportsStatus: Boolean = false,
+    val supportsSortOrder: Boolean = false,
+) {
+    fun supportsPage(query: String): Boolean =
+        if (query.isBlank()) supportsCatalogPage else supportsSearchPage
+
+    fun normalize(filter: CatalogFilterQuery): CatalogFilterQuery {
+        val searching = filter.query.isNotBlank()
+        return filter.copy(
+            category = if (supportsCategory) filter.category else AnimeCategory.ALL,
+            genre = if (supportsGenre && (!searching || supportsGenreWithSearch)) {
+                filter.genre
+            } else {
+                AnimeGenreFilter.ALL
+            },
+            year = if (supportsYear) filter.year else null,
+            status = if (supportsStatus) filter.status else AnimeStatusFilter.ALL,
+            sortOrder = if (supportsSortOrder) filter.sortOrder else CatalogSortOrder.DEFAULT,
+            page = if (supportsPage(filter.query)) filter.page.coerceAtLeast(1) else 1,
+        )
+    }
+}
 
 @Keep
 enum class AnimeCategory(
@@ -169,7 +283,12 @@ data class AnimeSummary(
     val status: String? = null,
     val genres: List<String> = emptyList(),
     val year: Int? = null,
-)
+    val providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+    val canonicalUrl: String? = null,
+) {
+    val sourceKey: String
+        get() = providerId.storageKey(slug)
+}
 
 data class PaginationInfo(
     val currentPage: Int,
@@ -187,6 +306,7 @@ data class EpisodeItem(
     val id: Int,
     val number: Int,
     val thumbnailUrl: String? = null,
+    val canonicalUrl: String? = null,
 )
 
 data class AnimeDetail(
@@ -204,7 +324,12 @@ data class AnimeDetail(
     val status: String?,
     val genres: List<String>,
     val episodes: List<EpisodeItem>,
-)
+    val providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+    val canonicalUrl: String? = null,
+) {
+    val sourceKey: String
+        get() = providerId.storageKey(slug)
+}
 
 enum class AudioTrackType(val label: String) {
     SUB("SUB Español"),

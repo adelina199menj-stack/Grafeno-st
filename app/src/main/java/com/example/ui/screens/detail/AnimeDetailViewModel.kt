@@ -8,6 +8,7 @@ import com.example.data.local.SavedAnimeEntity
 import com.example.data.local.WatchHistoryEntity
 import com.example.data.repository.AnimeRepository
 import com.example.domain.model.AnimeDetail
+import com.example.domain.model.AnimeProviderId
 import com.example.domain.model.AudioTrackType
 import com.example.domain.model.EpisodeItem
 import com.example.domain.model.EpisodeSources
@@ -44,7 +45,11 @@ data class AnimeDetailUiState(
 class AnimeDetailViewModel(
     private val slug: String,
     private val repository: AnimeRepository,
+    private val providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+    private val canonicalUrl: String? = null,
 ) : ViewModel() {
+
+    private val sourceKey = providerId.storageKey(slug)
 
     private val _uiState = MutableStateFlow(AnimeDetailUiState())
     val uiState: StateFlow<AnimeDetailUiState> = _uiState.asStateFlow()
@@ -52,11 +57,11 @@ class AnimeDetailViewModel(
     private var detailJob: Job? = null
     private var downloadsJob: Job? = null
 
-    val savedEntry: StateFlow<SavedAnimeEntity?> = repository.observeSavedEntry(slug)
+    val savedEntry: StateFlow<SavedAnimeEntity?> = repository.observeSavedEntry(sourceKey)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val episodeProgressMap: StateFlow<Map<Int, WatchHistoryEntity>> =
-        repository.observeHistoryForSlug(slug)
+        repository.observeHistoryForSlug(sourceKey)
             .map { list -> list.associateBy { it.episodeNumber } }
             .flowOn(AppDispatchers.compute)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
@@ -70,10 +75,19 @@ class AnimeDetailViewModel(
         detailJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val detail = repository.fetchAnimeDetail(slug, bypassCache = bypassCache)
+                val detail = when {
+                    canonicalUrl != null -> repository.fetchAnimeDetail(providerId, canonicalUrl, bypassCache)
+                    providerId != AnimeProviderId.ANIMEAV1 ->
+                        repository.fetchAnimeDetailForProvider(providerId, slug, bypassCache)
+                    else ->
+                    repository.fetchAnimeDetail(slug, bypassCache)
+                }
                 // If anime has 0 episodes in list (e.g. a movie), synthesize Episode 1 so it can always be played
                 val normalized = if (detail.episodes.isEmpty()) {
-                    val ep1Thumb = detail.id.takeIf { it.isNotBlank() && it != "0" && it.all(Char::isDigit) }
+                    val ep1Thumb = detail.id.takeIf {
+                        detail.providerId == AnimeProviderId.ANIMEAV1 &&
+                            it.isNotBlank() && it != "0" && it.all(Char::isDigit)
+                    }
                         ?.let { "https://cdn.animeav1.com/screenshots/$it/1.jpg" }
                     detail.copy(
                         episodesCount = detail.episodesCount.coerceAtLeast(1),
@@ -95,6 +109,8 @@ class AnimeDetailViewModel(
                         slug = slug,
                         episodeNumber = recommendedEp,
                         preloadMedia = false,
+                        providerId = providerId,
+                        canonicalEpisodeUrl = normalized.episodes.firstOrNull { it.number == recommendedEp }?.canonicalUrl,
                     )
                 }
             } catch (e: CancellationException) {
@@ -119,7 +135,7 @@ class AnimeDetailViewModel(
         viewModelScope.launch {
             val current = savedEntry.value
             if (current != null && current.watchStatus == status.name) {
-                repository.removeSavedAnime(detail.slug)
+                repository.removeSavedAnime(detail.sourceKey)
             } else {
                 repository.saveAnimeWithStatus(detail, status)
             }
@@ -140,8 +156,12 @@ class AnimeDetailViewModel(
             try {
                 val preferred = repository.settingsFlow.first().preferredAudio
                 val sources = repository.fetchEpisodeSources(
+                    providerId = providerId,
                     slug = slug,
                     episodeNumber = episodeNumber,
+                    canonicalEpisodeUrl = _uiState.value.detail?.episodes
+                        ?.firstOrNull { it.number == episodeNumber }
+                        ?.canonicalUrl,
                     bypassCache = bypassCache,
                 )
                 val defaultAudio = when {
@@ -213,11 +233,16 @@ class AnimeDetailViewModel(
     }
 
     companion object {
-        fun factory(slug: String, repository: AnimeRepository): ViewModelProvider.Factory =
+        fun factory(
+            slug: String,
+            repository: AnimeRepository,
+            providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+            canonicalUrl: String? = null,
+        ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return AnimeDetailViewModel(slug, repository) as T
+                    return AnimeDetailViewModel(slug, repository, providerId, canonicalUrl) as T
                 }
             }
     }

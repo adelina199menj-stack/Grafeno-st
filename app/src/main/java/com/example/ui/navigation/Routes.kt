@@ -2,6 +2,8 @@ package com.example.ui.navigation
 
 import android.net.Uri
 import com.example.domain.model.AnimeCategory
+import com.example.domain.model.AnimeProviderId
+import com.example.core.network.UrlSecurity
 import com.example.ui.screens.economy.EconomyTab
 import kotlinx.serialization.Serializable
 
@@ -64,10 +66,17 @@ data class PublicProfileRoute(
 @Serializable
 data class AnimeDetailRoute(
     val slug: String,
+    val providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+    val canonicalUrl: String? = null,
 ) : AppRoute {
     fun validatedOrNull(): AnimeDetailRoute? {
         val clean = PlayerRoute.sanitizeSlug(slug) ?: return null
-        return copy(slug = clean)
+        val safeUrl = canonicalUrl?.let(UrlSecurity::validatePublicHttpsUrl)
+        if (canonicalUrl != null && safeUrl == null) return null
+        if (safeUrl != null && providerId != AnimeProviderId.ANIMEAV1 &&
+            AnimeProviderId.fromUrl(safeUrl) != providerId
+        ) return null
+        return copy(slug = clean, canonicalUrl = safeUrl)
     }
 }
 
@@ -83,10 +92,21 @@ data class PlayerRoute(
     val category: AnimeCategory = AnimeCategory.TV_ANIME,
     val previewTitle: String? = null,
     val previewPosterUrl: String? = null,
+    val providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+    val canonicalAnimeUrl: String? = null,
+    val canonicalEpisodeUrl: String? = null,
 ) : AppRoute {
     fun validatedOrNull(): PlayerRoute? {
         val cleanSlug = sanitizeSlug(slug) ?: return null
         if (episodeNumber < 1 || episodeNumber > MAX_EPISODE_NUMBER) return null
+        val safeAnimeUrl = canonicalAnimeUrl?.let(UrlSecurity::validatePublicHttpsUrl)
+        val safeEpisodeUrl = canonicalEpisodeUrl?.let(UrlSecurity::validatePublicHttpsUrl)
+        if ((canonicalAnimeUrl != null && safeAnimeUrl == null) ||
+            (canonicalEpisodeUrl != null && safeEpisodeUrl == null)
+        ) return null
+        if (providerId != AnimeProviderId.ANIMEAV1 &&
+            listOfNotNull(safeAnimeUrl, safeEpisodeUrl).any { AnimeProviderId.fromUrl(it) != providerId }
+        ) return null
         val safeCategory = category.takeUnless { it == AnimeCategory.ALL } ?: AnimeCategory.TV_ANIME
         return PlayerRoute(
             slug = cleanSlug,
@@ -94,6 +114,9 @@ data class PlayerRoute(
             category = safeCategory,
             previewTitle = sanitizePreviewTitle(previewTitle),
             previewPosterUrl = sanitizePreviewUrl(previewPosterUrl),
+            providerId = providerId,
+            canonicalAnimeUrl = safeAnimeUrl,
+            canonicalEpisodeUrl = safeEpisodeUrl,
         )
     }
 

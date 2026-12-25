@@ -1,0 +1,27 @@
+{
+  "animes": [
+    {
+      "id": "1183",
+      "slug": "tokyo-ghoul",
+      "title": "Tokyo Ghoul",
+      "synopsis": "A university student becomes a half-ghoul.",
+      "status": "finished",
+      "episodes": "12",
+      "image": "https://cdn.jkdesu.com/assets/images/animes/image/tokyo-ghoul.jpg",
+      "thumbnail": "https://cdn.jkdesu.com/assets/images/animes/thumbnail/tokyo-ghoul.jpg",
+      "type": "TV",
+      "genres": ["Terror", "Sobrenatural"]
+    },
+    {
+      "id": "adult-1",
+      "slug": "adult-title",
+      "title": "Adult title",
+      "type": "Hentai",
+      "genres": ["Hentai"]
+    }
+  ],
+  "anime_types": {
+    "TV": "Serie",
+    "Hentai": "Hentai"
+  }
+}

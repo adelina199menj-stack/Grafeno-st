@@ -17,8 +17,16 @@ import com.example.data.player.VideoPreloadManager
 import com.example.data.remote.firebase.CloudSyncState
 import com.example.data.remote.firebase.FirestoreSyncCoordinator
 import com.example.data.scraper.AnimeAv1RemoteDataSource
+import com.example.data.scraper.AnimeAv1ProviderAdapter
+import com.example.data.scraper.AnimeProviderRegistry
+import com.example.data.scraper.HentaiLaProviderAdapter
+import com.example.data.scraper.JkAnimeProviderAdapter
+import com.example.data.scraper.MonosChinosProviderAdapter
+import com.example.data.scraper.ProviderEpisodeOptions
+import com.example.data.scraper.TioAnimeProviderAdapter
 import com.example.domain.model.AnimeCategory
 import com.example.domain.model.AnimeDetail
+import com.example.domain.model.AnimeProviderId
 import com.example.domain.model.AnimeGenreFilter
 import com.example.domain.model.AnimeStatusFilter
 import com.example.domain.model.AnimeSummary
@@ -59,6 +67,15 @@ class AnimeRepository(
     val preferences: UserPreferencesRepository,
     private val prewarmEngine: ServerPrewarmEngine,
     val videoPreloadManager: VideoPreloadManager,
+    private val providerRegistry: AnimeProviderRegistry = AnimeProviderRegistry(
+        listOf(
+            AnimeAv1ProviderAdapter(remote) { preferences.settingsFlow.first().baseUrl },
+            JkAnimeProviderAdapter(httpClient),
+            TioAnimeProviderAdapter(httpClient),
+            MonosChinosProviderAdapter(httpClient),
+            HentaiLaProviderAdapter(httpClient),
+        ),
+    ),
     private val cloudSync: FirestoreSyncCoordinator? = null,
     private val notificationHub: AppNotificationHub? = null,
     private val activeScopeProvider: () -> String = { "guest" },
@@ -125,16 +142,21 @@ class AnimeRepository(
         return settings
     }
 
+    private fun playbackRefererBase(providerId: AnimeProviderId, settings: AppSettings): String =
+        playbackRefererBaseFor(providerId, settings.baseUrl)
+
     suspend fun fetchCatalog(
         filter: CatalogFilterQuery,
         bypassCache: Boolean = false,
+    ): CatalogPage = fetchCatalog(AnimeProviderId.ANIMEAV1, filter, bypassCache)
+
+    suspend fun fetchCatalog(
+        providerId: AnimeProviderId,
+        filter: CatalogFilterQuery,
+        bypassCache: Boolean = false,
     ): CatalogPage {
-        val settings = currentSettings()
-        return remote.fetchCatalog(
-            baseUrl = settings.baseUrl,
-            filter = filter,
-            bypassCache = bypassCache,
-        )
+        currentSettings()
+        return providerRegistry.fetchCatalog(providerId, filter, bypassCache)
     }
 
     suspend fun fetchCatalog(
@@ -172,20 +194,61 @@ class AnimeRepository(
         return detail
     }
 
-    fun getCachedEpisodeSources(slug: String, episodeNumber: Int): EpisodeSources? =
-        prewarmEngine.getCachedEpisodeSources(slug, episodeNumber)
+    suspend fun fetchAnimeDetail(
+        providerId: AnimeProviderId,
+        canonicalUrl: String,
+        bypassCache: Boolean = false,
+    ): AnimeDetail {
+        currentSettings()
+        return providerRegistry.fetchAnimeDetail(providerId, canonicalUrl, bypassCache)
+    }
+
+    suspend fun fetchAnimeDetailForProvider(
+        providerId: AnimeProviderId,
+        slug: String,
+        bypassCache: Boolean = false,
+    ): AnimeDetail {
+        currentSettings()
+        return providerRegistry.fetchAnimeDetailBySlug(providerId, slug, bypassCache)
+    }
+
+    fun getCachedEpisodeSources(
+        slug: String,
+        episodeNumber: Int,
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
+    ): EpisodeSources? =
+        prewarmEngine.getCachedEpisodeSources(slug, episodeNumber, providerId, canonicalEpisodeUrl)
 
     suspend fun fetchEpisodeSources(
         slug: String,
         episodeNumber: Int,
         bypassCache: Boolean = false,
+    ): EpisodeSources = fetchEpisodeSources(
+        providerId = AnimeProviderId.ANIMEAV1,
+        slug = slug,
+        episodeNumber = episodeNumber,
+        canonicalEpisodeUrl = null,
+        bypassCache = bypassCache,
+    )
+
+    suspend fun fetchEpisodeSources(
+        providerId: AnimeProviderId,
+        slug: String,
+        episodeNumber: Int,
+        canonicalEpisodeUrl: String?,
+        bypassCache: Boolean = false,
+        options: ProviderEpisodeOptions = ProviderEpisodeOptions(),
     ): EpisodeSources {
         val settings = currentSettings()
         return prewarmEngine.getOrFetchEpisodeSources(
-            baseUrl = settings.baseUrl,
+            baseUrl = playbackRefererBase(providerId, settings),
             slug = slug,
             episodeNumber = episodeNumber,
             bypassCache = bypassCache,
+            providerId = providerId,
+            canonicalEpisodeUrl = canonicalEpisodeUrl,
+            options = options,
         )
     }
 
@@ -194,8 +257,17 @@ class AnimeRepository(
         episodeNumber: Int,
         audio: AudioTrackType,
         preferredServer: String = "HLS",
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
     ): List<PreparedServerEntry>? =
-        prewarmEngine.getCachedPrepared(slug, episodeNumber, audio, preferredServer)
+        prewarmEngine.getCachedPrepared(
+            slug,
+            episodeNumber,
+            audio,
+            preferredServer,
+            providerId,
+            canonicalEpisodeUrl,
+        )
 
     suspend fun prepareServersParallel(
         slug: String,
@@ -203,11 +275,13 @@ class AnimeRepository(
         audio: AudioTrackType,
         sources: List<VideoSource>,
         bypassCache: Boolean = false,
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
         onProgressiveUpdate: suspend (List<PreparedServerEntry>) -> Unit,
     ): List<PreparedServerEntry> {
         val settings = currentSettings()
         return prewarmEngine.prepareServersParallel(
-            baseUrl = settings.baseUrl,
+            baseUrl = playbackRefererBase(providerId, settings),
             slug = slug,
             episodeNumber = episodeNumber,
             audio = audio,
@@ -215,6 +289,8 @@ class AnimeRepository(
             preferredServer = settings.preferredServer,
             bypassCache = bypassCache,
             onProgressiveUpdate = onProgressiveUpdate,
+            providerId = providerId,
+            canonicalEpisodeUrl = canonicalEpisodeUrl,
         )
     }
 
@@ -224,15 +300,19 @@ class AnimeRepository(
         preferredAudio: AudioTrackType? = null,
         preloadMedia: Boolean = false,
         warmSockets: Boolean = true,
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
     ) {
         val settings = currentSettings()
         val targetAudio = preferredAudio ?: settings.preferredAudio
         runCatching {
             val epSources = prewarmEngine.getOrFetchEpisodeSources(
-                baseUrl = settings.baseUrl,
+                baseUrl = playbackRefererBase(providerId, settings),
                 slug = slug,
                 episodeNumber = episodeNumber,
                 bypassCache = false,
+                providerId = providerId,
+                canonicalEpisodeUrl = canonicalEpisodeUrl,
             )
             val allEmbeds = epSources.subEmbeds + epSources.dubEmbeds
             if (allEmbeds.isNotEmpty() && warmSockets && !videoPreloadManager.isPlaybackActive()) {
@@ -246,7 +326,7 @@ class AnimeRepository(
             val embeds = epSources.embedsFor(audio)
             if (embeds.isNotEmpty()) {
                 val prepared = prewarmEngine.prepareServersParallel(
-                    baseUrl = settings.baseUrl,
+                    baseUrl = playbackRefererBase(providerId, settings),
                     slug = slug,
                     episodeNumber = episodeNumber,
                     audio = audio,
@@ -254,6 +334,8 @@ class AnimeRepository(
                     preferredServer = settings.preferredServer,
                     bypassCache = false,
                     onProgressiveUpdate = {},
+                    providerId = providerId,
+                    canonicalEpisodeUrl = canonicalEpisodeUrl,
                 )
                 if (preloadMedia) {
                     preloadPreparedDirectStreams(prepared, maxStreams = 1)
@@ -270,11 +352,13 @@ class AnimeRepository(
         activeSlug: String? = null,
         activeEpisodeNumber: Int? = null,
         cancelActiveEpisodeRemaining: Boolean = false,
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
     ) {
         prewarmEngine.cancelPendingProbes(
             activeSlug = activeSlug,
             activeEpisodeNumber = activeEpisodeNumber,
             cancelActiveEpisodeRemaining = cancelActiveEpisodeRemaining,
+            providerId = providerId,
         )
     }
 
@@ -319,20 +403,24 @@ class AnimeRepository(
         slug: String,
         episodeNumber: Int,
         activeAudio: AudioTrackType,
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
     ) {
         val altAudio = if (activeAudio == AudioTrackType.SUB) AudioTrackType.DUB else AudioTrackType.SUB
         val settings = currentSettings()
         runCatching {
             val epSources = prewarmEngine.getOrFetchEpisodeSources(
-                baseUrl = settings.baseUrl,
+                baseUrl = playbackRefererBase(providerId, settings),
                 slug = slug,
                 episodeNumber = episodeNumber,
                 bypassCache = false,
+                providerId = providerId,
+                canonicalEpisodeUrl = canonicalEpisodeUrl,
             )
             val altEmbeds = epSources.embedsFor(altAudio)
             if (altEmbeds.isNotEmpty()) {
                 prewarmEngine.prepareServersParallel(
-                    baseUrl = settings.baseUrl,
+                    baseUrl = playbackRefererBase(providerId, settings),
                     slug = slug,
                     episodeNumber = episodeNumber,
                     audio = altAudio,
@@ -340,6 +428,8 @@ class AnimeRepository(
                     preferredServer = settings.preferredServer,
                     bypassCache = false,
                     onProgressiveUpdate = {},
+                    providerId = providerId,
+                    canonicalEpisodeUrl = canonicalEpisodeUrl,
                 )
             }
         }
@@ -349,6 +439,8 @@ class AnimeRepository(
         slug: String,
         nextEpisode: Int,
         preferredAudio: AudioTrackType,
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
     ) {
         prewarmEpisodeSilently(
             slug = slug,
@@ -356,6 +448,8 @@ class AnimeRepository(
             preferredAudio = preferredAudio,
             preloadMedia = false,
             warmSockets = false,
+            providerId = providerId,
+            canonicalEpisodeUrl = canonicalEpisodeUrl,
         )
     }
 
@@ -367,6 +461,8 @@ class AnimeRepository(
         statusCode: Int = 404,
         reason: String = "Error de flujo",
         invalidatePlaybackInCache: Boolean = (statusCode == 404 || statusCode == 410),
+        providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+        canonicalEpisodeUrl: String? = null,
     ) {
         prewarmEngine.reportPlaybackFailure(
             slug = slug,
@@ -376,6 +472,8 @@ class AnimeRepository(
             statusCode = statusCode,
             reason = reason,
             invalidatePlaybackInCache = invalidatePlaybackInCache,
+            providerId = providerId,
+            canonicalEpisodeUrl = canonicalEpisodeUrl,
         )
     }
 
@@ -389,10 +487,11 @@ class AnimeRepository(
     }
 
     suspend fun saveAnimeWithStatus(detail: AnimeDetail, status: WatchStatus) {
-        val existing = dao.getSavedEntry(detail.slug)
+        val sourceKey = detail.sourceKey
+        val existing = dao.getSavedEntry(sourceKey)
         val now = System.currentTimeMillis()
         val entity = SavedAnimeEntity(
-            slug = detail.slug,
+            slug = sourceKey,
             id = detail.id,
             title = detail.title,
             synopsis = detail.synopsis,
@@ -408,12 +507,12 @@ class AnimeRepository(
         )
         dao.upsertSavedAnime(entity)
         if (detail.genres.isNotEmpty()) {
-            preferences.saveAnimeGenres(detail.slug, detail.genres)
+            preferences.saveAnimeGenres(sourceKey, detail.genres)
         }
         cloudSync?.pushSavedAnimeAsync(entity)
         awardPointsIfEligible(
-            savedSlug = detail.slug,
-            completedSlug = if (status == WatchStatus.COMPLETED) detail.slug else null,
+            savedSlug = sourceKey,
+            completedSlug = if (status == WatchStatus.COMPLETED) sourceKey else null,
         )
     }
 
@@ -436,15 +535,16 @@ class AnimeRepository(
     }
 
     suspend fun toggleQuickSave(summary: AnimeSummary): Boolean {
-        val existing = dao.getSavedEntry(summary.slug)
+        val sourceKey = summary.sourceKey
+        val existing = dao.getSavedEntry(sourceKey)
         return if (existing != null) {
-            dao.deleteSavedAnime(summary.slug)
-            cloudSync?.deleteSavedAnimeAsync(summary.slug)
+            dao.deleteSavedAnime(sourceKey)
+            cloudSync?.deleteSavedAnimeAsync(sourceKey)
             false
         } else {
             val now = System.currentTimeMillis()
             val entity = SavedAnimeEntity(
-                slug = summary.slug,
+                slug = sourceKey,
                 id = summary.id,
                 title = summary.title,
                 synopsis = summary.synopsis,
@@ -460,7 +560,7 @@ class AnimeRepository(
             )
             dao.upsertSavedAnime(entity)
             cloudSync?.pushSavedAnimeAsync(entity)
-            awardPointsIfEligible(savedSlug = summary.slug)
+            awardPointsIfEligible(savedSlug = sourceKey)
             true
         }
     }
@@ -470,12 +570,13 @@ class AnimeRepository(
         episodeNumber: Int,
         markCompleted: Boolean,
     ) {
-        val key = WatchHistoryEntity.keyFor(detail.slug, episodeNumber)
+        val sourceKey = detail.sourceKey
+        val key = WatchHistoryEntity.keyFor(sourceKey, episodeNumber)
         if (markCompleted) {
             val existing = dao.getHistoryEntry(key)
             val entity = WatchHistoryEntity(
                 key = key,
-                slug = detail.slug,
+                slug = sourceKey,
                 animeTitle = detail.title,
                 posterUrl = detail.posterUrl,
                 categoryId = detail.categoryId,
@@ -488,7 +589,7 @@ class AnimeRepository(
             dao.upsertWatchHistory(entity)
             cloudSync?.pushWatchHistoryAsync(entity)
             val completedTitleSlug = syncLibraryStatusAfterProgress(
-                detail.slug,
+                sourceKey,
                 episodeNumber,
                 completed = true,
                 detail.episodesCount,

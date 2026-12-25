@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.player.ServerPriority
 import com.example.data.repository.AnimeRepository
 import com.example.domain.model.AudioTrackType
+import com.example.domain.model.AnimeDetail
+import com.example.domain.model.AnimeProviderId
 import com.example.domain.model.CapturedStreamCandidate
 import com.example.domain.model.EpisodeItem
 import com.example.domain.model.EpisodeSources
@@ -17,7 +19,9 @@ import com.example.domain.model.ResolvedPlayback
 import com.example.domain.model.ServerHealthState
 import com.example.domain.model.VideoSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,8 +64,14 @@ class PlayerViewModel(
     previewPosterUrl: String?,
     initialCategoryId: Int,
     val repository: AnimeRepository,
+    private val providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+    private val canonicalAnimeUrl: String? = null,
+    private val initialCanonicalEpisodeUrl: String? = null,
     private val savedStateHandle: SavedStateHandle? = null,
 ) : ViewModel() {
+
+    private val requestedInitialEpisode = initialEpisode
+    private val sourceKey = providerId.storageKey(slug)
 
     private val restoredEpisode: Int =
         savedStateHandle?.get<Int>(STATE_KEY_EPISODE)?.takeIf { it > 0 } ?: initialEpisode
@@ -99,6 +109,41 @@ class PlayerViewModel(
     private var probeJob: Job? = null
     private var captureVerifyJob: Job? = null
     private var currentPrimaryWaitStartedMonoMs: Long = 0L
+    private val animeDetailDeferred: Deferred<AnimeDetail?> by lazy {
+        viewModelScope.async {
+            try {
+                when {
+                    canonicalAnimeUrl != null ->
+                        repository.fetchAnimeDetail(providerId, canonicalAnimeUrl)
+                    providerId != AnimeProviderId.ANIMEAV1 ->
+                        repository.fetchAnimeDetailForProvider(providerId, slug)
+                    else -> repository.fetchAnimeDetail(slug)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
+    private fun canonicalEpisodeUrl(episodeNumber: Int): String? =
+        _uiState.value.episodes.firstOrNull { it.number == episodeNumber }?.canonicalUrl
+            ?: initialCanonicalEpisodeUrl.takeIf { episodeNumber == requestedInitialEpisode }
+
+    private suspend fun canonicalEpisodeUrlForLoad(episodeNumber: Int): String? {
+        return resolveCanonicalEpisodeUrl(
+            providerId = providerId,
+            episodeNumber = episodeNumber,
+            requestedInitialEpisode = requestedInitialEpisode,
+            initialCanonicalEpisodeUrl = initialCanonicalEpisodeUrl,
+            loadedEpisodes = _uiState.value.episodes,
+        ) {
+            val detail = animeDetailDeferred.await()
+            detail?.let(::applyAnimeDetail)
+            detail?.episodes.orEmpty()
+        }
+    }
 
     private val sessionTracker = PlaybackSessionTracker(
         monotonicMs = { safeMonotonicMs() },
@@ -108,7 +153,7 @@ class PlayerViewModel(
             val latch = kotlinx.coroutines.CompletableDeferred<Long?>()
             repository.flushPlaybackSessionAsync(
                 existingSessionId = write.existingSessionId,
-                slug = slug,
+                slug = sourceKey,
                 animeTitle = resolvedAnimeTitle,
                 posterUrl = resolvedPosterUrl,
                 categoryId = resolvedCategoryId,
@@ -211,22 +256,23 @@ class PlayerViewModel(
 
     private fun loadEpisodesList() {
         viewModelScope.launch {
-            val detail = runCatching { repository.fetchAnimeDetail(slug) }.getOrNull()
-            if (detail != null) {
-                if (detail.title.isNotBlank()) resolvedAnimeTitle = detail.title
-                if (detail.posterUrl.isNotBlank()) resolvedPosterUrl = detail.posterUrl
-                if (detail.categoryId > 0) resolvedCategoryId = detail.categoryId
-                _uiState.update { st ->
-                    val mergedEpisodes = if (detail.episodes.isNotEmpty()) detail.episodes else st.episodes
-                    st.copy(
-                        displayTitle = resolvedAnimeTitle,
-                        displayPosterUrl = resolvedPosterUrl,
-                        displayCategoryId = resolvedCategoryId,
-                        episodes = mergedEpisodes,
-                        nextEpisodeNumber = AutoNextController.findNextEpisodeNumber(mergedEpisodes, st.episodeNumber),
-                    )
-                }
-            }
+            animeDetailDeferred.await()?.let(::applyAnimeDetail)
+        }
+    }
+
+    private fun applyAnimeDetail(detail: AnimeDetail) {
+        if (detail.title.isNotBlank()) resolvedAnimeTitle = detail.title
+        if (detail.posterUrl.isNotBlank()) resolvedPosterUrl = detail.posterUrl
+        if (detail.categoryId > 0) resolvedCategoryId = detail.categoryId
+        _uiState.update { st ->
+            val mergedEpisodes = if (detail.episodes.isNotEmpty()) detail.episodes else st.episodes
+            st.copy(
+                displayTitle = resolvedAnimeTitle,
+                displayPosterUrl = resolvedPosterUrl,
+                displayCategoryId = resolvedCategoryId,
+                episodes = mergedEpisodes,
+                nextEpisodeNumber = AutoNextController.findNextEpisodeNumber(mergedEpisodes, st.episodeNumber),
+            )
         }
     }
 
@@ -239,6 +285,7 @@ class PlayerViewModel(
             activeSlug = slug,
             activeEpisodeNumber = episodeNumber,
             cancelActiveEpisodeRemaining = false,
+            providerId = providerId,
         )
         repository.setActivePlaybackUrl(null)
         failedUrlsThisSession.clear()
@@ -277,15 +324,30 @@ class PlayerViewModel(
             try {
                 val settings = repository.settingsFlow.first()
                 preferredServerName = settings.preferredServer
-                val dbSavedPos = repository.getSavedPositionMs(slug, episodeNumber)
+                val dbSavedPos = repository.getSavedPositionMs(sourceKey, episodeNumber)
                 val memSavedPos = progressTracker.getPositionMs(episodeNumber)
                 val savedPos = if (memSavedPos > 0L) memSavedPos else dbSavedPos
                 if (savedPos > 0L) {
                     progressTracker.seedFromStorage(episodeNumber, savedPos)
                 }
+                val canonicalUrl = canonicalEpisodeUrlForLoad(episodeNumber)
+                if (providerId != AnimeProviderId.ANIMEAV1 && canonicalUrl.isNullOrBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingSources = false,
+                            errorMessage = "No se encontró la URL canónica del episodio para ${providerId.key}.",
+                        )
+                    }
+                    return@launch
+                }
 
                 if (!bypassCache) {
-                    val cachedSources = repository.getCachedEpisodeSources(slug, episodeNumber)
+                    val cachedSources = repository.getCachedEpisodeSources(
+                        slug,
+                        episodeNumber,
+                        providerId,
+                        canonicalUrl,
+                    )
                     if (cachedSources != null) {
                         val audio = resolvePreferredAudio(cachedSources, settings.preferredAudio)
                         val cachedPrepared = repository.getCachedPreparedServers(
@@ -293,6 +355,8 @@ class PlayerViewModel(
                             episodeNumber = episodeNumber,
                             audio = audio,
                             preferredServer = settings.preferredServer,
+                            providerId = providerId,
+                            canonicalEpisodeUrl = canonicalUrl,
                         )
                         val overlaidCached = cachedPrepared?.let(::overlaySessionFailures)
                         val instantPlayable = overlaidCached?.let {
@@ -341,7 +405,13 @@ class PlayerViewModel(
                     )
                 }
 
-                val epSources = repository.fetchEpisodeSources(slug, episodeNumber, bypassCache = bypassCache)
+                val epSources = repository.fetchEpisodeSources(
+                    providerId = providerId,
+                    slug = slug,
+                    episodeNumber = episodeNumber,
+                    canonicalEpisodeUrl = canonicalUrl,
+                    bypassCache = bypassCache,
+                )
                 val audio = resolvePreferredAudio(epSources, settings.preferredAudio)
                 val embeds = epSources.embedsFor(audio)
                 if (embeds.isEmpty()) {
@@ -417,6 +487,8 @@ class PlayerViewModel(
             episodeNumber = state.episodeNumber,
             audio = audio,
             preferredServer = preferredServerName,
+            providerId = providerId,
+            canonicalEpisodeUrl = canonicalEpisodeUrl(state.episodeNumber),
         )?.let(::overlaySessionFailures)
         val instantPlayable = cachedPrepared?.let {
             pickBestPlayable(it, preferredServerName, allowLastResortNow = true)
@@ -494,6 +566,8 @@ class PlayerViewModel(
             audio = audio,
             sources = embeds,
             bypassCache = bypassCache,
+            providerId = providerId,
+            canonicalEpisodeUrl = canonicalEpisodeUrl(episodeNumber),
         ) { rawProgressive ->
             val progressive = overlaySessionFailures(rawProgressive)
             val waitedLongEnough = (safeMonotonicMs() - currentPrimaryWaitStartedMonoMs) >= PRIMARY_WAIT_TIMEOUT_MS
@@ -908,6 +982,8 @@ class PlayerViewModel(
                     statusCode = statusCode,
                     reason = reason,
                     invalidatePlaybackInCache = invalidateInCache,
+                    providerId = providerId,
+                    canonicalEpisodeUrl = canonicalEpisodeUrl(state.episodeNumber),
                 )
             }
         }
@@ -942,7 +1018,13 @@ class PlayerViewModel(
         if (state.sources?.embedsFor(altAudio)?.isNotEmpty() == true) {
             prewarmedAlternateAudioForEpisode = currentEp
             viewModelScope.launch {
-                repository.prewarmAlternateAudioSilently(slug, currentEp, currentAudio)
+                repository.prewarmAlternateAudioSilently(
+                    slug,
+                    currentEp,
+                    currentAudio,
+                    providerId,
+                    canonicalEpisodeUrl(currentEp),
+                )
             }
         }
     }
@@ -979,7 +1061,13 @@ class PlayerViewModel(
         prewarmedNextEpisode = nextEp
         val audio = _uiState.value.selectedAudio
         viewModelScope.launch {
-            repository.prewarmNextEpisodeSilently(slug, nextEp, audio)
+            repository.prewarmNextEpisodeSilently(
+                slug,
+                nextEp,
+                audio,
+                providerId,
+                canonicalEpisodeUrl(nextEp),
+            )
         }
     }
 
@@ -1062,7 +1150,7 @@ class PlayerViewModel(
             progressTracker.recordLivePosition(episodeNumber, safePos, effectiveDur, isEmbedMode)
         }
         repository.saveWatchProgressAsync(
-            slug = slug,
+            slug = sourceKey,
             animeTitle = resolvedAnimeTitle,
             posterUrl = resolvedPosterUrl,
             categoryId = resolvedCategoryId,
@@ -1081,7 +1169,7 @@ class PlayerViewModel(
         val lastDur = progressTracker.getDurationMs(ep)
         if (lastPos > 1_000L && !progressTracker.isResumePending(ep)) {
             repository.saveWatchProgressAsync(
-                slug = slug,
+                slug = sourceKey,
                 animeTitle = resolvedAnimeTitle,
                 posterUrl = resolvedPosterUrl,
                 categoryId = resolvedCategoryId,
@@ -1093,7 +1181,7 @@ class PlayerViewModel(
         sessionTracker.capturePendingOnClear()?.let { write ->
             repository.flushPlaybackSessionAsync(
                 existingSessionId = write.existingSessionId,
-                slug = slug,
+                slug = sourceKey,
                 animeTitle = resolvedAnimeTitle,
                 posterUrl = resolvedPosterUrl,
                 categoryId = resolvedCategoryId,
@@ -1122,6 +1210,9 @@ class PlayerViewModel(
             previewPosterUrl: String?,
             initialCategoryId: Int,
             repository: AnimeRepository,
+            providerId: AnimeProviderId = AnimeProviderId.ANIMEAV1,
+            canonicalAnimeUrl: String? = null,
+            canonicalEpisodeUrl: String? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1132,6 +1223,9 @@ class PlayerViewModel(
                     previewPosterUrl = previewPosterUrl,
                     initialCategoryId = initialCategoryId,
                     repository = repository,
+                    providerId = providerId,
+                    canonicalAnimeUrl = canonicalAnimeUrl,
+                    initialCanonicalEpisodeUrl = canonicalEpisodeUrl,
                 ) as T
             }
         }
